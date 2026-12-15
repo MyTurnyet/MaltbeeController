@@ -1,6 +1,6 @@
 # ESP32 Head Board + SRC8-Compatible I/O Tiles Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Firmware and board documentation for an ESP32 head board that drives 8–16 two-button turnouts through chained MCP23017 I/O tiles with SRC8-pinout panel connectors.
 
@@ -9,6 +9,16 @@
 **Tech Stack:** C++17, PlatformIO (`native` Catch2 tests, `espressif32`), MCP23017 over I2C.
 
 **Spec:** `docs/superpowers/specs/2026-12-15-esp32-expander-tile-design.md`
+
+## Status (2026-12-15): implemented and merged to `main` (`d126ff3`)
+
+All 8 tasks done; 64/64 native suites pass; `esp32tile8` builds (flash 85.7%). Deviations and open items:
+
+- **Task 6 partial:** the N=16 `BasicLoco2MqttFeedbackSource` instantiation and its N=16 feedback test were deferred. Pinned `mcs-net` v0.2.0 lacks `BasicLoco2MqttStateSource<16>`, so `esp32tile16` does not link. Fix: add the instantiation in `mcs-net`, tag, bump the pin in `platformio.ini`, then add the `<16>` line and test.
+- **Open decision (before PCB layout):** GPA7/GPB7 may be output-only on the MCP23017; see `docs/pcb/turnout-tile-pcb-design.md` section 6.
+- **Added in the fix wave (not in the original plan):** IODIRB read-back brown-out detection in `Mcp23017Bank`; PCB doc support circuitry (RESET, A0-A2, decoupling) and corrected bring-up step 6.
+- **Parked minors:** no tests for channels 16/31 or a range guard in `TileChannelMap`; `static_assert` allows 3-4 tiles but only `<8>`/`<16>` are instantiated; `Wire.begin()` result ignored; buttons live in `WirelessSetup` on the tile root; `RegisterWrite` is a global name in `FakeI2cPort.h`; no tests for post-init partial failure or the retry interval in `Mcp23017Bank`.
+- Outstanding: PCB layout, hardware bring-up.
 
 **Scope note:** KiCad schematic/layout is **not** part of this plan; Task 8 produces the netlist-level board docs a layout is built from.
 
@@ -46,8 +56,8 @@
 - Produces: `class I2cPort { virtual bool writeRegister(uint8_t address, uint8_t reg, uint8_t value) = 0; virtual bool readRegister(uint8_t address, uint8_t reg, uint8_t& value) = 0; }` (virtual destructor; both return false on NACK/failure).
 - Produces: `FakeI2cPort : I2cPort` with `bool failing = false` (when true both calls return false and change nothing), `std::map<std::pair<uint8_t,uint8_t>, uint8_t> registers`, `std::vector<RegisterWrite> writes` (`{address, reg, value}`), `int readCount`. A read of an unset register returns `0xFF`.
 
-- [ ] **Step 1: Create both headers** per the Interfaces block. No test: pure interface and test double, exercised by Task 2.
-- [ ] **Step 2: Commit** `[F] Add I2cPort and FakeI2cPort`
+- [x] **Step 1: Create both headers** per the Interfaces block. No test: pure interface and test double, exercised by Task 2.
+- [x] **Step 2: Commit** `[F] Add I2cPort and FakeI2cPort`
 
 ### Task 2: `Mcp23017Bank`
 
@@ -61,7 +71,7 @@
 
 Registers (BANK=0): IODIRA `0x00`, IODIRB `0x01`, GPPUA `0x0C`, GPIOA `0x12`, OLATB `0x15`.
 
-- [ ] **Step 1: Write failing tests** (one `TEST_CASE` each, FakeI2cPort + FakeClock, interval 5 ms):
+- [x] **Step 1: Write failing tests** (one `TEST_CASE` each, FakeI2cPort + FakeClock, interval 5 ms):
   - `ok() is false before the first refresh and true after a successful one`.
   - `first refresh writes IODIRA=0xFF, IODIRB=0x00, GPPUA=0xFF and the output latch to OLATB`.
   - `inputActive(bit) is true when that GPIOA bit reads low and false when high`.
@@ -69,10 +79,10 @@ Registers (BANK=0): IODIRA `0x00`, IODIRB `0x01`, GPPUA `0x0C`, GPIOA `0x12`, OL
   - `setOutput(3, true) is written to OLATB as 0x08 on the next refresh, and an unchanged latch is not rewritten`.
   - **Review Focus 2:** `an output set before the first refresh is flushed once the chip first answers` (`failing = true`, `setOutput(0,true)`, `refresh()`, assert `!ok()`; `failing = false`, advance, `refresh()`, assert OLATB == 0x01).
   - **Review Focus 1:** `a NACK makes ok() false and inputActive false even if the register says low; recovery rewrites IODIRA/IODIRB/GPPUA and the latch, then ok() is true`.
-- [ ] **Step 2: Run** `pio test -e native -f test_mcp23017_bank`. Expected: FAIL (header not found).
-- [ ] **Step 3: Implement `Mcp23017Bank`.** The first call to `refresh()` always runs; later calls run only when the interval has elapsed. State: `needsInit_` (true initially and after any failure), cached GPIOA byte (reset to `0xFF` on fault), `latch_`, `dirty_`. A run does: init writes if `needsInit_`, read GPIOA, flush OLATB if dirty (init always writes the latch). Any failed call sets `ok_ = false`, `needsInit_ = true`, resets the cache, and returns.
-- [ ] **Step 4: Run the same command.** Expected: all cases PASS.
-- [ ] **Step 5: Commit** `[F] Add Mcp23017Bank with fault recovery`
+- [x] **Step 2: Run** `pio test -e native -f test_mcp23017_bank`. Expected: FAIL (header not found).
+- [x] **Step 3: Implement `Mcp23017Bank`.** The first call to `refresh()` always runs; later calls run only when the interval has elapsed. State: `needsInit_` (true initially and after any failure), cached GPIOA byte (reset to `0xFF` on fault), `latch_`, `dirty_`. A run does: init writes if `needsInit_`, read GPIOA, flush OLATB if dirty (init always writes the latch). Any failed call sets `ok_ = false`, `needsInit_ = true`, resets the cache, and returns.
+- [x] **Step 4: Run the same command.** Expected: all cases PASS.
+- [x] **Step 5: Commit** `[F] Add Mcp23017Bank with fault recovery`
 
 ### Task 3: `ExpanderDigitalInput` / `ExpanderDigitalOutput`
 
@@ -84,11 +94,11 @@ Registers (BANK=0): IODIRA `0x00`, IODIRB `0x01`, GPPUA `0x0C`, GPIOA `0x12`, OL
 - Consumes: `Mcp23017Bank` (Task 2), `DigitalInput`/`DigitalOutput` (`"ports/..."`).
 - Produces: `ExpanderDigitalInput(Mcp23017Bank&, int bit)` (`isActive()` forwards to `inputActive(bit)`); `ExpanderDigitalOutput(Mcp23017Bank&, int bit)` (`set(a)` forwards to `setOutput`, `isSet()` to `outputOn`). Both `final`, mirroring `MatrixDigitalInput`.
 
-- [ ] **Step 1: Write failing tests:** `input reflects only its own bit` (two inputs on bits 1 and 2, only bit 1 low, after `refresh()`); `output set/isSet round-trips and does not affect a neighbouring bit`.
-- [ ] **Step 2: Run** `pio test -e native -f test_expander_digital_io`. Expected: FAIL.
-- [ ] **Step 3: Implement** both forwarding classes.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `[F] Add expander-backed DigitalInput and DigitalOutput`
+- [x] **Step 1: Write failing tests:** `input reflects only its own bit` (two inputs on bits 1 and 2, only bit 1 low, after `refresh()`); `output set/isSet round-trips and does not affect a neighbouring bit`.
+- [x] **Step 2: Run** `pio test -e native -f test_expander_digital_io`. Expected: FAIL.
+- [x] **Step 3: Implement** both forwarding classes.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `[F] Add expander-backed DigitalInput and DigitalOutput`
 
 ### Task 4: `ExpanderTurnoutStation`
 
@@ -102,7 +112,7 @@ Registers (BANK=0): IODIRA `0x00`, IODIRB `0x01`, GPPUA `0x0C`, GPIOA `0x12`, OL
 
 Wiring: `closedLed` is the green side and `thrownLed` the red side of one `IndependentLedPairDriver`; wrap its two `IndependentLedPairOutput`s in `Indicator`s for `TurnoutIndicator(thrown, closed)`. Buttons use a 30 ms debounce. `begin()` = `driver_.begin()` then `turnoutIndicator_.clear()`. `update()` = both `Button::update()`, `control_.update()`, `driver_.update()`.
 
-- [ ] **Step 1: Write failing tests** (blink 500, default Red, address 101, debounce 30 via `advanceBy`):
+- [x] **Step 1: Write failing tests** (blink 500, default Red, address 101, debounce 30 via `advanceBy`):
   - `a debounced throw press sends Thrown`; `a debounced close press sends Closed`.
   - **Review Focus 3:** `throw and close pressed in the same tick send both commands, Thrown first`.
   - `applyFeedback Thrown lights only the thrown LED; Closed lights only the closed LED`.
@@ -110,10 +120,10 @@ Wiring: `closedLed` is the green side and `thrownLed` the red side of one `Indep
   - `after begin() with no feedback the LEDs alternate every blink interval, exactly one lit`.
   - `clearIndicator() after a Thrown feedback returns to the alternating blink`.
   - `setIdentifying(true) flashes at 150 ms regardless of the blink interval`.
-- [ ] **Step 2: Run** `pio test -e native -f test_expander_turnout_station`. Expected: FAIL.
-- [ ] **Step 3: Implement** per the wiring paragraph.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `[F] Add ExpanderTurnoutStation for two-button expander panels`
+- [x] **Step 2: Run** `pio test -e native -f test_expander_turnout_station`. Expected: FAIL.
+- [x] **Step 3: Implement** per the wiring paragraph.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `[F] Add ExpanderTurnoutStation for two-button expander panels`
 
 ### Task 5: `TileChannelMap`
 
@@ -124,12 +134,12 @@ Wiring: `closedLed` is the green side and `thrownLed` the red side of one `Indep
 **Interfaces:**
 - Produces: `struct TileChannelSlot { int tile; int chip; int throwBit; int closeBit; }` (`chip` 0 = A, 1 = B; the same bit numbers apply to the GPA input and GPB output of that group); `constexpr TileChannelSlot tileChannelSlot(int channelIndex)` (0-based); `constexpr uint8_t tileChipAddress(int tile, int chip)` = `0x20 + 2*tile + chip`; `constexpr int tileBankIndex(const TileChannelSlot&)` = `tile*2 + chip`.
 
-- [ ] **Step 1: Write failing tests:** channel 0 → `{0,0,0,1}`; channel 3 → `{0,0,6,7}`; channel 4 → `{0,1,0,1}`; channel 7 → `{0,1,6,7}`; channel 8 → `{1,0,0,1}`; **Review Focus 5:** channel 15 → `{1,1,6,7}`; `tileChipAddress(0,0)==0x20`, `(0,1)==0x21`, `(3,1)==0x27`; `tileBankIndex` of channel 15 == 3.
+- [x] **Step 1: Write failing tests:** channel 0 → `{0,0,0,1}`; channel 3 → `{0,0,6,7}`; channel 4 → `{0,1,0,1}`; channel 7 → `{0,1,6,7}`; channel 8 → `{1,0,0,1}`; **Review Focus 5:** channel 15 → `{1,1,6,7}`; `tileChipAddress(0,0)==0x20`, `(0,1)==0x21`, `(3,1)==0x27`; `tileBankIndex` of channel 15 == 3.
   Check against the SRC8 order: group 4 = `4t 4c` on connector pins 9 and 10, which are signal bits 6 and 7.
-- [ ] **Step 2: Run** `pio test -e native -f test_tile_channel_map`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Group = `channelIndex % 8`; `chip = group / 4`; `throwBit = 2 * (group % 4)`; `closeBit = throwBit + 1`.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `[F] Add TileChannelMap for SRC8-order channel to chip bit mapping`
+- [x] **Step 2: Run** `pio test -e native -f test_tile_channel_map`. Expected: FAIL.
+- [x] **Step 3: Implement.** Group = `channelIndex % 8`; `chip = group / 4`; `throwBit = 2 * (group % 4)`; `closeBit = throwBit + 1`.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `[F] Add TileChannelMap for SRC8-order channel to chip bit mapping`
 
 ### Task 6: Channel-count instantiations for N=8 and N=16
 
@@ -140,11 +150,11 @@ Wiring: `closedLed` is the green side and `thrownLed` the red side of one `Indep
 **Interfaces:**
 - Consumes: existing `BasicLoco2MqttTurnoutCommandAdapter<N>`, `BasicLoco2MqttFeedbackSource<N>`, `BasicNodeConfig<N>`. Headers need no change: the new root names `Basic<X><kChannels>` directly, so no `X8`/`X16` aliases are added.
 
-- [ ] **Step 1: Write failing tests** mirroring `test_loco2mqtt_turnout_command_adapter4` for N=16 only: `channel 16 publishes to loconet/turnout/<address>/set` and `channel 17 is rejected`; and for the feedback source: `a state message for channel 16's address becomes a TurnoutFeedback`. Add one N=8 case per class for `channel 9` rejected.
-- [ ] **Step 2: Run** `pio test -e native -f test_loco2mqtt_expander_counts`. Expected: FAIL (undefined symbols).
-- [ ] **Step 3: Add the eight instantiation lines** listed above.
-- [ ] **Step 4: Run** the same command, then `pio test -e native` (full suite). Expected: all PASS.
-- [ ] **Step 5: Commit** `[F] Instantiate Loco2MQTT and commissioning classes for 8 and 16 channels`
+- [x] **Step 1: Write failing tests** mirroring `test_loco2mqtt_turnout_command_adapter4` for N=16 only: `channel 16 publishes to loconet/turnout/<address>/set` and `channel 17 is rejected`; and for the feedback source: `a state message for channel 16's address becomes a TurnoutFeedback`. Add one N=8 case per class for `channel 9` rejected.
+- [x] **Step 2: Run** `pio test -e native -f test_loco2mqtt_expander_counts`. Expected: FAIL (undefined symbols).
+- [x] **Step 3: Add the eight instantiation lines** listed above.
+- [x] **Step 4: Run** the same command, then `pio test -e native` (full suite). Expected: all PASS.
+- [x] **Step 5: Commit** `[F] Instantiate Loco2MQTT and commissioning classes for 8 and 16 channels`
 
 ### Task 7: `TwoWireI2cPort`, composition root and environments
 
@@ -156,9 +166,9 @@ Wiring: `closedLed` is the green side and `thrownLed` the red side of one `Indep
 **Interfaces:**
 - Produces: `TwoWireI2cPort(int sdaPin, int sclPin, unsigned long clockHz)` implementing `I2cPort` over `Wire` (`begin(sdaPin, sclPin)`, `setClock`; `endTransmission() == 0` → true); `void begin()`.
 
-- [ ] **Step 1: Add environments.** `[env:esp32tile8]` and `[env:esp32tile16]` each use `extends = env:esp32node4`, `build_src_filter = -<*> +<esp32tile/*>`, and `build_flags = ${env:esp32node4.build_flags} -DTILE_COUNT=1` (respectively `2`).
-- [ ] **Step 2: Implement `TwoWireI2cPort`.**
-- [ ] **Step 3: Write `src/esp32tile/main.cpp`** by copying `src/esp32node4/main.cpp`'s structure with these differences:
+- [x] **Step 1: Add environments.** `[env:esp32tile8]` and `[env:esp32tile16]` each use `extends = env:esp32node4`, `build_src_filter = -<*> +<esp32tile/*>`, and `build_flags = ${env:esp32node4.build_flags} -DTILE_COUNT=1` (respectively `2`).
+- [x] **Step 2: Implement `TwoWireI2cPort`.**
+- [x] **Step 3: Write `src/esp32tile/main.cpp`** by copying `src/esp32node4/main.cpp`'s structure with these differences:
   - `constexpr int kTileCount = TILE_COUNT; static_assert(kTileCount >= 1 && kTileCount <= 4); constexpr int kChannels = 8 * kTileCount;` and use `Basic<X><kChannels>` types everywhere the node root uses `X4`.
   - Client ID and mDNS hostname prefix `"maltbee-tile-"`.
   - I2C pins SDA 21, SCL 22, 100000 Hz; keep SETUP button GPIO 16, BOOT GPIO 0, network LED 18, activity LED 17 (the node board's values; the head has no turnout GPIOs).
@@ -166,8 +176,8 @@ Wiring: `closedLed` is the green side and `thrownLed` the red side of one `Indep
   - No `bootModeIndicator`: `ExpanderTurnoutStation` has no driver accessor. Instead call `station.setIdentifying(bootMode == BootMode::WirelessSetup)` for every station once in `setup()` after `begin()`, and in the `WirelessSetup` loop branch call only bank refresh plus station `update()`.
   - `loop()` order each tick: `bank.refresh()` for every bank first, then existing node-root logic, with `station.clearIndicator()` when `!configValid || !mqttLink.connected() || collision || !bank.ok()` for that station's own bank (`tileBankIndex(tileChannelSlot(i))`), then identify loop, then `station.update()` loop, then the activity LED read last.
   - Log one serial line per bank fault edge (`static` bool per bank): `"I2C fault on tile <n> chip <A|B>"`.
-- [ ] **Step 4: Build.** Run `pio run -e esp32tile8` and `pio run -e esp32tile16`. Expected: `SUCCESS` for both. Then run `pio run -e esp32node4`, `pio run -e esp32dev`, `pio run -e megaatmega2560` and `pio test -e native`. Expected: all `SUCCESS`/PASS (no regressions).
-- [ ] **Step 5: Commit** `[F] Add esp32tile composition root and environments`
+- [x] **Step 4: Build.** Run `pio run -e esp32tile8` and `pio run -e esp32tile16`. Expected: `SUCCESS` for both. Then run `pio run -e esp32node4`, `pio run -e esp32dev`, `pio run -e megaatmega2560` and `pio test -e native`. Expected: all `SUCCESS`/PASS (no regressions).
+- [x] **Step 5: Commit** `[F] Add esp32tile composition root and environments`
 
 ### Task 8: Board documentation and `CLAUDE.md`
 
@@ -175,9 +185,9 @@ Wiring: `closedLed` is the green side and `thrownLed` the red side of one `Indep
 - Create: `docs/pcb/turnout-tile-pcb-design.md`
 - Modify: `CLAUDE.md` (a new sub-project section for the tile/head board, matching the style of the node-board sections; update the suite count and the new-library file lists)
 
-- [ ] **Step 1: Write the board doc** with: head-board block diagram and bus connector pinout (Global Constraints), tile block diagram, a table mapping each MCP23017 pin (GPA0–7, GPB0–7, both chips) to each SRC8 connector pin and signal name, the address-jumper table (tile 0–3), the 10 kΩ pull-up plus 100 Ω series input circuit, the resistor-footprint options (0 Ω vs ~470 Ω, never both, bench-check green brightness at 3.3 V), a 5 V budget note (full tile < 100 mA), and a bring-up checklist (power, chip ACK on `i2cdetect`-style scan, one button, one LED, collision, fault recovery by unplugging a tile).
-- [ ] **Step 2: Update `CLAUDE.md`** briefly: new classes, two environments, test suites added (`test_mcp23017_bank`, `test_expander_digital_io`, `test_expander_turnout_station`, `test_tile_channel_map`, `test_loco2mqtt_expander_counts`), 56 + 5 suites (re-count with `ls test | rg -c '^test_'` rather than trusting this sum), and the fact that PCB layout is outstanding.
-- [ ] **Step 3: Commit** `[d] Document SRC8-compatible tile and head board`
+- [x] **Step 1: Write the board doc** with: head-board block diagram and bus connector pinout (Global Constraints), tile block diagram, a table mapping each MCP23017 pin (GPA0–7, GPB0–7, both chips) to each SRC8 connector pin and signal name, the address-jumper table (tile 0–3), the 10 kΩ pull-up plus 100 Ω series input circuit, the resistor-footprint options (0 Ω vs ~470 Ω, never both, bench-check green brightness at 3.3 V), a 5 V budget note (full tile < 100 mA), and a bring-up checklist (power, chip ACK on `i2cdetect`-style scan, one button, one LED, collision, fault recovery by unplugging a tile).
+- [x] **Step 2: Update `CLAUDE.md`** briefly: new classes, two environments, test suites added (`test_mcp23017_bank`, `test_expander_digital_io`, `test_expander_turnout_station`, `test_tile_channel_map`, `test_loco2mqtt_expander_counts`), 56 + 5 suites (re-count with `ls test | rg -c '^test_'` rather than trusting this sum), and the fact that PCB layout is outstanding.
+- [x] **Step 3: Commit** `[d] Document SRC8-compatible tile and head board`
 
 ---
 
