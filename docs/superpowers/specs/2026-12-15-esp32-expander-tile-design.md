@@ -94,10 +94,16 @@ either with mid-ribbon crimps or tile-to-tile cables.
 
 ### Tile (my call on the specifics)
 
-- **Chip A** (MCP23017): GPA = inputs 1–8 (groups 1–4), GPB = outputs 1–8
-  (groups 1–4). Wired to panel connectors "Inputs 1–8" and "Outputs 1–8".
-- **Chip B** (optional): GPA = inputs 9–16, GPB = outputs 9–16 (groups 5–8),
-  wired to "Inputs 9–16" and "Outputs 9–16".
+- **Chip A** (MCP23017): inputs 1–8 and outputs 1–8 (groups 1–4). Wired to
+  panel connectors "Inputs 1–8" and "Outputs 1–8".
+- **Chip B** (optional): inputs 9–16 and outputs 9–16 (groups 5–8), wired to
+  "Inputs 9–16" and "Outputs 9–16".
+- **Pin roles (revised 2026-12-15, decided with Paige):** GPA7 and GPB7 are
+  output-only on the MCP23017 (datasheet DS20001952 rev D and later), so the
+  original "GPA = 8 inputs, GPB = 8 outputs" split cannot be used. Per chip,
+  inputs are GPA0–6 plus GPB0 (GPB0 carries the 4c close button), and outputs
+  are GPA7 (the 1t thrown LED) plus GPB1–7. Full table:
+  `docs/pcb/turnout-tile-pcb-design.md` §3.2.
 - Populating only chip A (and its two connectors) gives a 4-turnout tile.
 - Panel connector pinout per SRC8 manual §3.4: pins 1–4 and 7–10 are signals
   1–4 / 5–8, pin 5 is ground, pin 6 "+" is left **unconnected** (verify no
@@ -122,10 +128,12 @@ All new native-testable logic; only the I2C shim is hardware-guarded.
 
 - Port `I2cPort` (read/write a register on a 7-bit address); adapter
   `TwoWireI2cPort` (`#ifdef ARDUINO`); test double `FakeI2cPort`.
-- `Mcp23017Bank` (one chip): configures IODIR/GPPU at `begin()`, caches both
-  input ports per tick via one read, writes the output latch only when dirty,
-  exposes `ok()` after any NACK. Mirrors `MatrixScanner`'s cache-then-forward
-  pattern.
+- `Mcp23017Bank` (one chip): configures IODIR/GPPU at `begin()`, caches the
+  inputs per tick, writes the output latches only when dirty, exposes `ok()`
+  after any NACK. Mirrors `MatrixScanner`'s cache-then-forward pattern. Its
+  public bit numbers are logical signals 0–7 in SRC8 order; it owns the
+  logical-to-physical pin table for the GPA7/GPB0 swap above (firmware change
+  pending as of 2026-12-15, see the board doc §4).
 - `ExpanderDigitalInput` / `ExpanderDigitalOutput`: forward to one bit of a
   bank's cache, mirroring `MatrixDigitalInput`/`LedPairOutput`.
 - Station: reuse `IndependentLedPairDriver` + `IndependentLedPairOutput` for the

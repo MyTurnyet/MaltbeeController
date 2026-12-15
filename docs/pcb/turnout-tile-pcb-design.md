@@ -75,7 +75,7 @@ carry power.
              |
    +---------+----------+
  chip A (0x20+2n)     chip B (0x21+2n, optional)
-  GPA in  GPB out       GPA in  GPB out
+  8 in    8 out         8 in    8 out      (pin roles: section 3.2)
    |        |             |        |
  "Inputs 1-8" "Outputs 1-8"   "Inputs 9-16" "Outputs 9-16"
   (2 IDC)     (2 IDC)          (2 IDC)       (2 IDC)
@@ -105,55 +105,93 @@ SRC8 connector order along the ribbon is `1t 1c 2t 2c - + 3t 3c 4t 4c`: pin 5
 is ground, pin 6 ("+") is **left unconnected**. "t" = throw button / thrown
 (red) LED, "c" = close button / closed (green) LED. Inputs are active-low
 (switch to ground); outputs are active-high (LED lit when the pin is high).
+
+**GPA7 and GPB7 are output-only on the MCP23017** (decided 2026-12-15, see
+3.2.1). Each chip still needs 8 inputs and 8 outputs, so one input and one
+output trade places: the 4c close button moves from GPA7 to GPB0, and the 1t
+thrown LED moves from GPB0 to GPA7. Every other pin keeps its role. On the DIP
+package GPB0 is pin 1 and GPA7 is pin 28, directly opposite each other at the
+notch end, so the swap costs no extra routing.
+
+Per chip:
+
+| Logical signal (SRC8 order) | Input pin | Output pin |
+|---|---|---|
+| 0 = 1t | GPA0 | **GPA7** |
+| 1 = 1c | GPA1 | GPB1 |
+| 2 = 2t | GPA2 | GPB2 |
+| 3 = 2c | GPA3 | GPB3 |
+| 4 = 3t | GPA4 | GPB4 |
+| 5 = 3c | GPA5 | GPB5 |
+| 6 = 4t | GPA6 | GPB6 |
+| 7 = 4c | **GPB0** | GPB7 |
+
+Direction registers that follow from this: IODIRA = `0x7F` (GPA0-6 in, GPA7
+out), IODIRB = `0x01` (GPB0 in, GPB1-7 out), GPPUA = `0x7F`, GPPUB = `0x01`.
+
 Firmware maps channel index `c` (0-based) to tile `c / 8`, chip `(c % 8) / 4`,
-throw bit `2 * (c % 4)`, close bit `throw bit + 1` (`TileChannelMap.h`). The same
-bit number is used on GPA (input) and GPB (output).
+throw signal `2 * (c % 4)`, close signal `throw signal + 1` (`TileChannelMap.h`).
+Those are the **logical** signal numbers in the left column above;
+`Mcp23017Bank` owns the translation from logical signal to physical port and
+bit, so `TileChannelMap` does not change (see section 4).
 
-| Chip | MCP pin | Connector | SRC8 pin | Signal | Channel in tile (1-based) |
-|---|---|---|---|---|---|
-| A | GPA0 | Inputs 1-8 | 1 | 1t throw button | 1 |
-| A | GPA1 | Inputs 1-8 | 2 | 1c close button | 1 |
-| A | GPA2 | Inputs 1-8 | 3 | 2t throw button | 2 |
-| A | GPA3 | Inputs 1-8 | 4 | 2c close button | 2 |
-| A | GPA4 | Inputs 1-8 | 7 | 3t throw button | 3 |
-| A | GPA5 | Inputs 1-8 | 8 | 3c close button | 3 |
-| A | GPA6 | Inputs 1-8 | 9 | 4t throw button | 4 |
-| A | GPA7 | Inputs 1-8 | 10 | 4c close button | 4 |
-| A | GPB0 | Outputs 1-8 | 1 | 1t thrown LED | 1 |
-| A | GPB1 | Outputs 1-8 | 2 | 1c closed LED | 1 |
-| A | GPB2 | Outputs 1-8 | 3 | 2t thrown LED | 2 |
-| A | GPB3 | Outputs 1-8 | 4 | 2c closed LED | 2 |
-| A | GPB4 | Outputs 1-8 | 7 | 3t thrown LED | 3 |
-| A | GPB5 | Outputs 1-8 | 8 | 3c closed LED | 3 |
-| A | GPB6 | Outputs 1-8 | 9 | 4t thrown LED | 4 |
-| A | GPB7 | Outputs 1-8 | 10 | 4c closed LED | 4 |
-| B | GPA0 | Inputs 9-16 | 1 | 1t throw button | 5 |
-| B | GPA1 | Inputs 9-16 | 2 | 1c close button | 5 |
-| B | GPA2 | Inputs 9-16 | 3 | 2t throw button | 6 |
-| B | GPA3 | Inputs 9-16 | 4 | 2c close button | 6 |
-| B | GPA4 | Inputs 9-16 | 7 | 3t throw button | 7 |
-| B | GPA5 | Inputs 9-16 | 8 | 3c close button | 7 |
-| B | GPA6 | Inputs 9-16 | 9 | 4t throw button | 8 |
-| B | GPA7 | Inputs 9-16 | 10 | 4c close button | 8 |
-| B | GPB0 | Outputs 9-16 | 1 | 1t thrown LED | 5 |
-| B | GPB1 | Outputs 9-16 | 2 | 1c closed LED | 5 |
-| B | GPB2 | Outputs 9-16 | 3 | 2t thrown LED | 6 |
-| B | GPB3 | Outputs 9-16 | 4 | 2c closed LED | 6 |
-| B | GPB4 | Outputs 9-16 | 7 | 3t thrown LED | 7 |
-| B | GPB5 | Outputs 9-16 | 8 | 3c closed LED | 7 |
-| B | GPB6 | Outputs 9-16 | 9 | 4t thrown LED | 8 |
-| B | GPB7 | Outputs 9-16 | 10 | 4c closed LED | 8 |
-
-> **WARNING: open decision, verify before PCB layout (see section 6).** This
-> table reads GPA7 (on both chips) as an input: it is the close
-> button of turnouts 4 and 8 of each tile. Microchip's current MCP23017
-> datasheet/errata may make GPA7 and GPB7 output-only; reading them as inputs
-> can disturb the bus. Do not commit a layout until this is checked.
+| Chip | MCP pin | DIP pin | Connector | SRC8 pin | Signal | Channel in tile (1-based) |
+|---|---|---|---|---|---|---|
+| A | GPA0 | 21 | Inputs 1-8 | 1 | 1t throw button | 1 |
+| A | GPA1 | 22 | Inputs 1-8 | 2 | 1c close button | 1 |
+| A | GPA2 | 23 | Inputs 1-8 | 3 | 2t throw button | 2 |
+| A | GPA3 | 24 | Inputs 1-8 | 4 | 2c close button | 2 |
+| A | GPA4 | 25 | Inputs 1-8 | 7 | 3t throw button | 3 |
+| A | GPA5 | 26 | Inputs 1-8 | 8 | 3c close button | 3 |
+| A | GPA6 | 27 | Inputs 1-8 | 9 | 4t throw button | 4 |
+| A | **GPB0** | 1 | Inputs 1-8 | 10 | 4c close button | 4 |
+| A | **GPA7** | 28 | Outputs 1-8 | 1 | 1t thrown LED | 1 |
+| A | GPB1 | 2 | Outputs 1-8 | 2 | 1c closed LED | 1 |
+| A | GPB2 | 3 | Outputs 1-8 | 3 | 2t thrown LED | 2 |
+| A | GPB3 | 4 | Outputs 1-8 | 4 | 2c closed LED | 2 |
+| A | GPB4 | 5 | Outputs 1-8 | 7 | 3t thrown LED | 3 |
+| A | GPB5 | 6 | Outputs 1-8 | 8 | 3c closed LED | 3 |
+| A | GPB6 | 7 | Outputs 1-8 | 9 | 4t thrown LED | 4 |
+| A | GPB7 | 8 | Outputs 1-8 | 10 | 4c closed LED | 4 |
+| B | GPA0 | 21 | Inputs 9-16 | 1 | 1t throw button | 5 |
+| B | GPA1 | 22 | Inputs 9-16 | 2 | 1c close button | 5 |
+| B | GPA2 | 23 | Inputs 9-16 | 3 | 2t throw button | 6 |
+| B | GPA3 | 24 | Inputs 9-16 | 4 | 2c close button | 6 |
+| B | GPA4 | 25 | Inputs 9-16 | 7 | 3t throw button | 7 |
+| B | GPA5 | 26 | Inputs 9-16 | 8 | 3c close button | 7 |
+| B | GPA6 | 27 | Inputs 9-16 | 9 | 4t throw button | 8 |
+| B | **GPB0** | 1 | Inputs 9-16 | 10 | 4c close button | 8 |
+| B | **GPA7** | 28 | Outputs 9-16 | 1 | 1t thrown LED | 5 |
+| B | GPB1 | 2 | Outputs 9-16 | 2 | 1c closed LED | 5 |
+| B | GPB2 | 3 | Outputs 9-16 | 3 | 2t thrown LED | 6 |
+| B | GPB3 | 4 | Outputs 9-16 | 4 | 2c closed LED | 6 |
+| B | GPB4 | 5 | Outputs 9-16 | 7 | 3t thrown LED | 7 |
+| B | GPB5 | 6 | Outputs 9-16 | 8 | 3c closed LED | 7 |
+| B | GPB6 | 7 | Outputs 9-16 | 9 | 4t thrown LED | 8 |
+| B | GPB7 | 8 | Outputs 9-16 | 10 | 4c closed LED | 8 |
 
 Pin 5 of every panel connector is ground; pin 6 is unconnected. Spot check
-against `TileChannelMap.h`: channel index 15 is tile 1, chip B, throw bit 6,
-close bit 7, i.e. GPA6/GPA7 and GPB6/GPB7 of tile 1's chip B (SRC8 pins 9 and 10,
-turnout 4 on the second connector pair), channel 8 of that tile.
+against `TileChannelMap.h`: channel index 15 is tile 1, chip B, throw signal 6,
+close signal 7: inputs GPA6 and GPB0, outputs GPB6 and GPB7 of tile 1's chip B
+(SRC8 pins 9 and 10, turnout 4 on the second connector pair), channel 8 of that
+tile.
+
+#### 3.2.1 Why GPA7/GPB7 are outputs only
+
+Microchip's MCP23017 datasheet (DS20001952) lists GPA7 and GPB7 as output-only
+for the MCP23017 from **revision D (June 2022)** on; the current revision E
+(2026) keeps that wording in the first "Features" bullet on page 1. Revision C
+(2016) and earlier, still served by many distributors, show all 16 pins as
+bidirectional. The part number did not change, so parts bought today must be
+treated as revision D/E silicon whatever an older chip does on the bench.
+Microchip does not give a reason in the datasheet. The SPI part (MCP23S17) is
+not affected; it was not chosen because SPI needs a chip-select per chip on the
+shared ribbon.
+
+Alternatives considered (2026-12-15): this pin swap (chosen, smallest change,
+same part, same footprint); a TCA9555-class expander (no output-only pins, but a
+different register map needing its own bank adapter, and mostly SMD); the
+MCP23S17 (rejected, see above).
 
 ### 3.3 Input circuit
 
@@ -165,13 +203,13 @@ are assumed under 1 m.
 
 ```
  3.3 V --[10k]--+
-                +--[100R]-- GPAx            connector pin --- switch --- GND
+                +--[100R]-- input pin           connector pin --- switch --- GND
  connector pin -+
 ```
 
 ### 3.4 Output circuit and resistor footprints
 
-Every output (16 per chip) has a series resistor footprint between the MCP23017
+Every output (8 per chip, 16 per tile) has a series resistor footprint between the MCP23017
 pin and the connector pin, populated per tile build:
 
 | Build | Populate | When |
@@ -221,8 +259,24 @@ ribbon.
   takes roughly 5-8 ms. 400 kHz is the fallback if latency disappoints.
 - A chip that stops answering makes its buttons read inactive, its LEDs fall back
   to the unconfirmed red/green blink, and logs one serial line. On recovery the
-  chip's IODIR/GPPU and output latch are rewritten, so a power-cycled tile
+  chip's IODIR/GPPU and output latches are rewritten, so a power-cycled tile
   recovers without a head reboot.
+- **Firmware change pending for the 3.2 pin swap.** As of 2026-12-15 the
+  firmware still assumes GPA = 8 inputs, GPB = 8 outputs. `Mcp23017Bank` must
+  change; nothing above it should:
+  - Keep its public interface in logical signal numbers 0-7 (SRC8 order), and
+    own a fixed logical-to-physical pin table matching 3.2.
+  - Initialize IODIRA `0x7F`, IODIRB `0x01`, GPPUA `0x7F`, GPPUB `0x01`.
+  - Read inputs from GPIOA (bits 0-6) and GPIOB (bit 0); write outputs to
+    OLATA (bit 7) and OLATB (bits 1-7), each only when its own half is dirty.
+  - Brown-out read-back: IODIRB must read `0x01` (power-on reset value is
+    `0xFF`).
+  - Bus cost per refresh rises from two register reads to three (GPIOA,
+    GPIOB, IODIRB). If that hurts, GPIOA and GPIOB are adjacent registers and
+    can be read in one sequential transfer, which would need a multi-byte read
+    on `I2cPort`.
+  - `TileChannelMap`, `ExpanderDigitalInput`/`Output` and
+    `ExpanderTurnoutStation` stay as they are.
 - Channel numbering is fixed by chip population: a 4-turnout tile (chip A only)
   still counts as 8 channels in firmware; channels 5-8 of that tile read
   inactive and log a fault for chip B.
@@ -240,8 +294,10 @@ ribbon.
 3. **One button.** With the head flashed and serial attached, press one throw
    button; confirm the command appears (activity LED flashes; MQTT publish on
    `loconet/turnout/<address>/set` if commissioned).
-4. **One LED.** Confirm an LED lights from the expected GPB bit (see table) and
-   its brightness at 3.3 V is acceptable for the chosen resistor footprint.
+4. **One LED.** Confirm an LED lights from the expected output pin (see the 3.2
+   table; 1t is on GPA7, the rest on GPB1-7) and its brightness at 3.3 V is
+   acceptable for the chosen resistor footprint. Also press the 4c close button
+   of turnout 4 and confirm it registers, since it is the one input on GPB0.
 5. **Collision.** Commission a second head with the same `nodeId`; within ~30 s
    both lock out buttons and the network LED fast-blinks.
 6. **Fault recovery (bench only).** Hot-unplug is a spec non-goal, so this is a
@@ -259,16 +315,10 @@ ribbon.
 
 ## 6. Open items
 
-- **Open decision, verify before PCB layout: GPA7/GPB7.** Microchip's current
-  MCP23017 datasheet/errata may make GPA7 and GPB7 output-only; reading them as
-  inputs can disturb the bus. This design reads GPA7 as an input (close button
-  of turnouts 4 and 8 per tile), and `TileChannelMap` and the pin table in 3.2
-  deliberately still assume that. Check against the current datasheet. If
-  confirmed, pick one mitigation:
-  1. Re-map the inputs to GPA0-6 plus one GPB pin, with `Mcp23017Bank` reading
-     both ports (and the output side adjusted to match).
-  2. Use a TCA9555-class part instead. It has no internal pull-ups, which the
-     external 10 kΩ input pull-ups (3.3) already cover.
+- **Resolved 2026-12-15: GPA7/GPB7.** Confirmed output-only in the current
+  datasheet. Mitigation chosen: swap the 4c close-button input onto GPB0 and
+  the 1t thrown-LED output onto GPA7 (section 3.2, 3.2.1). The matching
+  `Mcp23017Bank` firmware change (section 4) is still to do.
 
 - PCB layout, connector part numbers, regulator choice, board outline (builder).
 - Whether any existing panel wires LEDs to pin 6 ("+") instead of ground; pin 6
