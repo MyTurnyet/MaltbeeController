@@ -62,3 +62,17 @@ TEST_CASE("construction subscribes only the 8 channels' state topics (N=8, feedb
     REQUIRE(transport.subscribedTopics.size() == 1);
     REQUIRE(transport.subscribedTopics[0] == "loconet/turnout/42/state");
 }
+
+TEST_CASE("a state message on a configured address becomes a pollable TurnoutFeedback (N=8, feedback source)")
+{
+    FakeMqttTransport transport;
+    const auto addresses = addressesWithChannel<8>(5, 9);
+    BasicLoco2MqttFeedbackSource<8> source(transport, addresses);
+
+    transport.deliver("loconet/turnout/9/state", "THROWN");
+
+    TurnoutFeedback feedback{};
+    REQUIRE(source.poll(feedback));
+    REQUIRE(feedback.address == 5);
+    REQUIRE(feedback.position == TurnoutPosition::Thrown);
+}
