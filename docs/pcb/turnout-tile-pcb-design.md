@@ -144,6 +144,12 @@ bit number is used on GPA (input) and GPB (output).
 | B | GPB6 | Outputs 9-16 | 9 | 4t thrown LED | 8 |
 | B | GPB7 | Outputs 9-16 | 10 | 4c closed LED | 8 |
 
+> **WARNING: open decision, verify before PCB layout (see section 6).** This
+> table reads GPA7 (and, on chip B, GPA7 again) as an input: it is the close
+> button of turnouts 4 and 8 of each tile. Microchip's current MCP23017
+> datasheet/errata may make GPA7 and GPB7 output-only; reading them as inputs
+> can disturb the bus. Do not commit a layout until this is checked.
+
 Pin 5 of every panel connector is ground; pin 6 is unconnected. Spot check
 against `TileChannelMap.h`: channel index 15 is tile 1, chip B, throw bit 6,
 close bit 7, i.e. GPA6/GPA7 and GPB6/GPB7 of tile 1's chip B (SRC8 pins 9 and 10,
@@ -180,7 +186,28 @@ Bench-check required: the SRC8 drives LEDs from 5 V through at least 470 Ω; thi
 tile drives them at 3.3 V, so expect dimmer LEDs, green especially (higher forward
 voltage). Verify brightness on the bench before committing a resistor value.
 
-### 3.5 Power budget
+### 3.5 MCP23017 support circuitry and power input
+
+Per chip:
+
+- **RESET** tied high through 10 kΩ to 3.3 V (a floating RESET gives random
+  resets; firmware's IODIRB read-back would catch one, but it must not happen).
+- **A0/A1/A2** each need a defined default level: a pull-down to GND with a
+  solder jumper to 3.3 V, or a 3-pad solder jumper. Never leave an address pin
+  floating (see 3.1 for which pins carry `n`).
+- **100 nF decoupling** capacitor at each chip's supply pins.
+
+Head board and tile pins:
+
+- BOOT (GPIO0) and SETUP (GPIO16) buttons are wired to GND and use the ESP32's
+  internal pull-up (no external resistor).
+- Status and activity LEDs (GPIO18, GPIO17) are active-high, each with a series
+  resistor to GND.
+- Input protection should mirror the node board's power section
+  (`turnout-node-4ch-pcb-design.md`): PTC fuse, series Schottky for
+  reverse-polarity protection, TVS after the Schottky, bulk capacitor + 100 nF.
+
+### 3.6 Power budget
 
 LEDs run roughly 2-3 mA each, not the MCP23017's 25 mA/pin limit. A full tile is
 well under 100 mA at 5 V, so four tiles fit on the two 5 V conductors of the bus
@@ -217,14 +244,31 @@ ribbon.
    its brightness at 3.3 V is acceptable for the chosen resistor footprint.
 5. **Collision.** Commission a second head with the same `nodeId`; within ~30 s
    both lock out buttons and the network LED fast-blinks.
-6. **Fault recovery.** Unplug a tile's bus cable while running: one
-   "I2C fault on tile N chip X" serial line, that tile's LEDs fall back to the
-   alternating blink, other tiles keep working. Replug: "I2C recovered" line and
-   normal feedback resumes with no head reboot.
+6. **Fault recovery (bench only).** Hot-unplug is a spec non-goal, so this is a
+   bench check, not a supported field operation. A tile is powered from the
+   ribbon, so unplugging it powers it off: its LEDs go dark (they do not blink)
+   and the head logs one "I2C fault on tile N chip X" serial line. Pulling a
+   mid-chain cable cuts off every downstream tile too, so test with the LAST
+   tile in the chain. After replug the firmware reinitializes the chip
+   ("I2C recovered" line, no head reboot), but the LEDs show the unconfirmed
+   alternating blink until the next state message arrives for each turnout:
+   Loco2MQTT does not replay state, so toggle or re-command each turnout to
+   refresh its LEDs.
 
 ---
 
 ## 6. Open items
+
+- **Open decision, verify before PCB layout: GPA7/GPB7.** Microchip's current
+  MCP23017 datasheet/errata may make GPA7 and GPB7 output-only; reading them as
+  inputs can disturb the bus. This design reads GPA7 as an input (close button
+  of turnouts 4 and 8 per tile), and `TileChannelMap` and the pin table in 3.2
+  deliberately still assume that. Check against the current datasheet. If
+  confirmed, pick one mitigation:
+  1. Re-map the inputs to GPA0-6 plus one GPB pin, with `Mcp23017Bank` reading
+     both ports (and the output side adjusted to match).
+  2. Use a TCA9555-class part instead. It has no internal pull-ups, which the
+     external 10 kΩ input pull-ups (3.3) already cover.
 
 - PCB layout, connector part numbers, regulator choice, board outline (builder).
 - Whether any existing panel wires LEDs to pin 6 ("+") instead of ground; pin 6

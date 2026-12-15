@@ -111,7 +111,7 @@ either with mid-ribbon crimps or tile-to-tile cables.
   tile build: **0 Ω links** when the panel already carries in-line resistors (all
   existing SRC8 panels, confirmed by Paige), or **~470 Ω** for new panels so LEDs
   can be wired bare. Never populate both, or LEDs go dim (series resistance
-  adds). Chosen per tile at assembly, not per connector. Expect red LEDs to run dimmer at 3.3 V than at the SRC8's 5 V with a ≥470 Ω
+  adds). Chosen per tile at assembly, not per connector. Expect green LEDs (higher forward voltage) to run dimmer at 3.3 V than at the SRC8's 5 V with a ≥470 Ω
   resistor; verify on the bench.
 - Addressing: chip A = `0x20 + 2n`, chip B = `0x20 + 2n + 1`, where `n` (0–3) is
   set by two solder jumpers per tile. Max 4 tiles / 32 turnouts per head.
