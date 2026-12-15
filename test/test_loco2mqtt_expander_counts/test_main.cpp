@@ -16,6 +16,21 @@ namespace
         return addresses;
     }
 
+    // A command on the highest channel publishes to that turnout's /set topic.
+    template <int N>
+    void requireHighestChannelPublishes()
+    {
+        FakeMqttTransport transport;
+        const auto addresses = addressesWithChannel<N>(N, 42);
+        BasicLoco2MqttTurnoutCommandAdapter<N> adapter(transport, addresses);
+
+        adapter.send(N, TurnoutPosition::Thrown);
+
+        REQUIRE(transport.published.size() == 1);
+        REQUIRE(transport.published[0].topic == "loconet/turnout/42/set");
+        REQUIRE(transport.published[0].payload == "THROWN");
+    }
+
     // The highest channel's state message reaches the poll as TurnoutFeedback.
     template <int N>
     void requireHighestChannelFeedback()
@@ -96,4 +111,14 @@ TEST_CASE("a state message on a configured address becomes a pollable TurnoutFee
 TEST_CASE("channel 16's state message becomes a pollable TurnoutFeedback (N=16, feedback source)")
 {
     requireHighestChannelFeedback<16>();
+}
+
+TEST_CASE("channel 24 publishes to loconet/turnout/<address>/set (N=24, 3 tiles)")
+{
+    requireHighestChannelPublishes<24>();
+}
+
+TEST_CASE("channel 24's state message becomes a pollable TurnoutFeedback (N=24, 3 tiles)")
+{
+    requireHighestChannelFeedback<24>();
 }

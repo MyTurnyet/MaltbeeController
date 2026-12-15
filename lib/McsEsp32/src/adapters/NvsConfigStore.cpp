@@ -74,5 +74,6 @@ template class BasicNvsConfigStore<12>;
 template class BasicNvsConfigStore<4>;
 template class BasicNvsConfigStore<8>;
 template class BasicNvsConfigStore<16>;
+template class BasicNvsConfigStore<24>;
 
 #endif
