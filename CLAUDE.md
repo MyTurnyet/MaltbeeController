@@ -1018,8 +1018,8 @@ New code, all in `lib/McsEsp32/src/` and fully native-tested except the I2C shim
 - `domain/TileChannelMap.h` — channel index to tile/chip/throw bit/close bit (`tileChannelSlot`, `tileChipAddress`, `tileBankIndex`). Chip A = `0x20 + 2n`, chip B = `0x21 + 2n`, tile `n` in 0-3.
 
 `src/esp32tile/main.cpp` is the composition root (`[env:esp32tile8]` = 1 tile / 8
-channels, `[env:esp32tile16]` = 2 tiles / 16 channels, selected by
-`-DTILE_COUNT`). It mirrors the node board's wiring (WiFi/MQTT, commissioning,
+channels, `[env:esp32tile16]` = 2 tiles / 16, `[env:esp32tile24]` = 3 tiles / 24,
+`[env:esp32tile32]` = 4 tiles / 32, selected by `-DTILE_COUNT`). It mirrors the node board's wiring (WiFi/MQTT, commissioning,
 presence/collision, identify, status/activity LEDs, BOOT+SETUP setup trigger), with
 MQTT client ID prefix `maltbee-tile-` + MAC4. One `nodeId`/`NodeConfig` per head.
 A bank fault makes its buttons read inactive, its stations call `clearIndicator()`,
@@ -1027,17 +1027,16 @@ and logs one serial line per health edge.
 
 **Known state, not yet closed:**
 
-- `esp32tile16` does **not** link yet. The pinned `mcs-net` v0.2.0 lacks `BasicLoco2MqttStateSource<16>`, so `BasicLoco2MqttFeedbackSource<16>` (and its N=16 feedback test) are pending an `mcs-net` bump. The `<8>` and `<16>` command-adapter and commissioning instantiations are in place.
-- `esp32tile8` builds (Flash 85.7%, RAM 16.7%).
+- **Channel counts 8/16/24/32 (2026-12-15):** `mcs-net` is pinned at `v0.5.0`, which instantiates `BasicLoco2MqttStateSource<16>`, `<24>` and `<32>`. MaltBee instantiates `BasicLoco2MqttFeedbackSource`, `BasicLoco2MqttTurnoutCommandAdapter`, `BasicNvsConfigStore` and `BasicCaptivePortalServer` at `<16>`, `<24>` and `<32>` (plus `<8>` where it existed). The feedback source and command adapter are native-tested on the highest channel of each count in `test_loco2mqtt_expander_counts`; `NvsConfigStore` and `CaptivePortalServer` are `#ifdef ARDUINO` and are checked only by the ESP32 builds. **A further channel count needs a `template class` line in each of those four `.cpp` files, and a matching `mcs-net` instantiation.**
+- **Build sizes not yet re-measured.** `esp32tile8` measured Flash 85.7% / RAM 16.7% before the `mcs-net` v0.5.0 bump. `esp32tile16`, `esp32tile24` and `esp32tile32` have not been built yet: the session that added them had no access to the PlatformIO registry. Build all four, plus `esp32node4` and `esp32dev`, and record Flash/RAM here.
 - **GPA7/GPB7 resolved (2026-12-15), firmware done.** Both pins are output-only on the MCP23017 (datasheet DS20001952 rev D, June 2022, and later; the part number did not change). Decided with Paige: keep the MCP23017 and swap one input with one output per chip — the 4c close-button input moves to GPB0 and the 1t thrown-LED output to GPA7. Full table in `docs/pcb/turnout-tile-pcb-design.md` §3.2; the firmware side lives entirely in `Mcp23017Bank`/`Mcp23017PinMap` (see the bullet above). `TileChannelMap`, the expander I/O adapters and `ExpanderTurnoutStation` did not change.
 - **Cross-family nodeId sharing:** `PresenceTopics` uses the shared `panel/<nodeId>/...` topics, so a tile head and a panel or node4 board commissioned with the same `nodeId` mutually trigger collision lockout and identify-blink, same as the cross-family note in sub-projects #8/#9.
 - PCB layout is outstanding; hardware bring-up is unverified (checklist in the board doc).
 - Buttons stay live in `BootMode::WirelessSetup` on the tile root; a press there publishes nothing (MQTT is not started, the publish fails silently).
-- `static_assert` allows `TILE_COUNT` 1-4, but only the 8- and 16-channel templates are instantiated; a 3- or 4-tile build needs new `template class` lines (24 and 32 channels).
 
 **Test coverage added:** `test_mcp23017_bank`, `test_mcp23017_pin_map`, `test_expander_digital_io`,
 `test_expander_turnout_station`, `test_tile_channel_map`,
-`test_loco2mqtt_expander_counts` (64 suites total, the passing count from `pio test -e native`; `ls test | rg -c '^test_'` shows 65 because it also counts `test_custom_runner.py`). `test_mcp23017_bank` (17 cases) also covers the IODIRB read-back brown-out case, which logical signal comes from which port bit, that output-pin levels on GPIOA bit 7 / GPIOB bits 1-7 never read as inputs, that each output latch is rewritten only when its own bits change, and that NACK recovery rewrites all four config registers and both latches; `test_mcp23017_pin_map` (9 cases) covers the pin table and derived register masks; `test_loco2mqtt_expander_counts` covers the N=8 feedback-source state message.
+`test_loco2mqtt_expander_counts` (64 suites total, the passing count from `pio test -e native`; `ls test | rg -c '^test_'` shows 65 because it also counts `test_custom_runner.py`). `test_mcp23017_bank` (17 cases) also covers the IODIRB read-back brown-out case, which logical signal comes from which port bit, that output-pin levels on GPIOA bit 7 / GPIOB bits 1-7 never read as inputs, that each output latch is rewritten only when its own bits change, and that NACK recovery rewrites all four config registers and both latches; `test_mcp23017_pin_map` (9 cases) covers the pin table and derived register masks; `test_loco2mqtt_expander_counts` covers the N=8 feedback-source state message and, for N=16, 24 and 32, the highest channel's command publish and state-to-feedback translation.
 
 ### Loco2MQTT turnout bridge (sub-project #9a)
 
