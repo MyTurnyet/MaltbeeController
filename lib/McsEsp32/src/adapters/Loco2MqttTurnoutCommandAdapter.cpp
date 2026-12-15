@@ -32,3 +32,4 @@ template class BasicLoco2MqttTurnoutCommandAdapter<4>;
 template class BasicLoco2MqttTurnoutCommandAdapter<8>;
 template class BasicLoco2MqttTurnoutCommandAdapter<16>;
 template class BasicLoco2MqttTurnoutCommandAdapter<24>;
+template class BasicLoco2MqttTurnoutCommandAdapter<32>;

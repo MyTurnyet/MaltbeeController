@@ -122,3 +122,13 @@ TEST_CASE("channel 24's state message becomes a pollable TurnoutFeedback (N=24, 
 {
     requireHighestChannelFeedback<24>();
 }
+
+TEST_CASE("channel 32 publishes to loconet/turnout/<address>/set (N=32, 4 tiles)")
+{
+    requireHighestChannelPublishes<32>();
+}
+
+TEST_CASE("channel 32's state message becomes a pollable TurnoutFeedback (N=32, 4 tiles)")
+{
+    requireHighestChannelFeedback<32>();
+}

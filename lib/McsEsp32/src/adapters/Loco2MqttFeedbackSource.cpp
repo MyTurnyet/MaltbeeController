@@ -33,3 +33,4 @@ template class BasicLoco2MqttFeedbackSource<4>;
 template class BasicLoco2MqttFeedbackSource<8>;
 template class BasicLoco2MqttFeedbackSource<16>;
 template class BasicLoco2MqttFeedbackSource<24>;
+template class BasicLoco2MqttFeedbackSource<32>;
