@@ -145,7 +145,7 @@ bit number is used on GPA (input) and GPB (output).
 | B | GPB7 | Outputs 9-16 | 10 | 4c closed LED | 8 |
 
 > **WARNING: open decision, verify before PCB layout (see section 6).** This
-> table reads GPA7 (and, on chip B, GPA7 again) as an input: it is the close
+> table reads GPA7 (on both chips) as an input: it is the close
 > button of turnouts 4 and 8 of each tile. Microchip's current MCP23017
 > datasheet/errata may make GPA7 and GPB7 output-only; reading them as inputs
 > can disturb the bus. Do not commit a layout until this is checked.
