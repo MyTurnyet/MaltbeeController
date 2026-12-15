@@ -39,6 +39,16 @@ void Mcp23017Bank::refresh()
     }
     gpioa_ = value;
 
+    // Brown-out detection: a chip that reset silently still ACKs but reverts
+    // IODIRB to 0xFF (all outputs high-Z). Treat that as a fault so the next
+    // run re-initializes it and rewrites the output latch.
+    uint8_t iodirb = 0xFF;
+    if (!port_.readRegister(address_, IODIRB, iodirb) || iodirb != 0x00)
+    {
+        markFault();
+        return;
+    }
+
     if (dirty_)
     {
         if (!port_.writeRegister(address_, OLATB, latch_))

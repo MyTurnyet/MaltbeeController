@@ -76,7 +76,8 @@ TEST_CASE("refresh() within the interval does no I2C traffic; after advanceBy(in
 
     clock.advanceBy(INTERVAL);
     bank.refresh();
-    REQUIRE(port.readCount == readsAfterFirst + 1);
+    // each refresh reads GPIOA plus an IODIRB read-back (brown-out detection)
+    REQUIRE(port.readCount == readsAfterFirst + 2);
 }
 
 TEST_CASE("setOutput(3, true) is written to OLATB as 0x08 on the next refresh, and an unchanged latch is not rewritten")
@@ -148,4 +149,30 @@ TEST_CASE("a NACK makes ok() false and inputActive false even if the register sa
     REQUIRE(reg(port, GPPUA) == 0xFF);
     REQUIRE(reg(port, OLATB) == 0x02);
     REQUIRE(bank.inputActive(0));
+}
+
+TEST_CASE("a silent chip reset (IODIRB back to 0xFF, no NACK) is detected as a fault and re-initialized on the next run")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.setOutput(1, true);
+    bank.refresh();
+    REQUIRE(bank.ok());
+
+    // brown-out: chip resets to power-on defaults but keeps answering
+    port.registers[{ADDR, IODIRA}] = 0xFF;
+    port.registers[{ADDR, IODIRB}] = 0xFF;
+    port.registers[{ADDR, GPPUA}] = 0x00;
+    port.registers[{ADDR, OLATB}] = 0x00;
+    clock.advanceBy(INTERVAL);
+    bank.refresh();
+    REQUIRE_FALSE(bank.ok());
+
+    clock.advanceBy(INTERVAL);
+    bank.refresh();
+    REQUIRE(bank.ok());
+    REQUIRE(reg(port, IODIRB) == 0x00);
+    REQUIRE(reg(port, GPPUA) == 0xFF);
+    REQUIRE(reg(port, OLATB) == 0x02);
 }
