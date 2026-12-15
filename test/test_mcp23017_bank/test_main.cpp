@@ -12,12 +12,39 @@ constexpr unsigned long INTERVAL = 5;
 constexpr uint8_t IODIRA = 0x00;
 constexpr uint8_t IODIRB = 0x01;
 constexpr uint8_t GPPUA = 0x0C;
+constexpr uint8_t GPPUB = 0x0D;
 constexpr uint8_t GPIOA = 0x12;
+constexpr uint8_t GPIOB = 0x13;
+constexpr uint8_t OLATA = 0x14;
 constexpr uint8_t OLATB = 0x15;
 
 uint8_t reg(FakeI2cPort& port, uint8_t r)
 {
     return port.registers[{ADDR, r}];
+}
+
+int writesTo(const FakeI2cPort& port, uint8_t r)
+{
+    int count = 0;
+    for (const RegisterWrite& write : port.writes)
+    {
+        count += (write.address == ADDR && write.reg == r) ? 1 : 0;
+    }
+    return count;
+}
+
+void requireConfigured(FakeI2cPort& port)
+{
+    REQUIRE(reg(port, IODIRA) == 0x7F);
+    REQUIRE(reg(port, IODIRB) == 0x01);
+    REQUIRE(reg(port, GPPUA) == 0x7F);
+    REQUIRE(reg(port, GPPUB) == 0x01);
+}
+
+void runAgain(Mcp23017Bank& bank, FakeClock& clock)
+{
+    clock.advanceBy(INTERVAL);
+    bank.refresh();
 }
 }
 
@@ -32,7 +59,7 @@ TEST_CASE("ok() is false before the first refresh and true after a successful on
     REQUIRE(bank.ok());
 }
 
-TEST_CASE("first refresh writes IODIRA=0xFF, IODIRB=0x00, GPPUA=0xFF and the output latch to OLATB")
+TEST_CASE("first refresh writes IODIRA=0x7F, IODIRB=0x01, GPPUA=0x7F, GPPUB=0x01 and both output latches")
 {
     FakeI2cPort port;
     FakeClock clock;
@@ -40,10 +67,10 @@ TEST_CASE("first refresh writes IODIRA=0xFF, IODIRB=0x00, GPPUA=0xFF and the out
 
     bank.refresh();
 
-    REQUIRE(reg(port, IODIRA) == 0xFF);
-    REQUIRE(reg(port, IODIRB) == 0x00);
-    REQUIRE(reg(port, GPPUA) == 0xFF);
-    REQUIRE(port.registers.count({ADDR, OLATB}) == 1);
+    requireConfigured(port);
+    REQUIRE(writesTo(port, OLATA) == 1);
+    REQUIRE(writesTo(port, OLATB) == 1);
+    REQUIRE(reg(port, OLATA) == 0x00);
     REQUIRE(reg(port, OLATB) == 0x00);
 }
 
@@ -60,6 +87,78 @@ TEST_CASE("inputActive(bit) is true when that GPIOA bit reads low and false when
     REQUIRE_FALSE(bank.inputActive(3));
 }
 
+TEST_CASE("logical inputs 0-6 come from GPIOA bits 0-6")
+{
+    for (int bit = 0; bit < 7; ++bit)
+    {
+        FakeI2cPort port;
+        FakeClock clock;
+        port.registers[{ADDR, GPIOA}] = static_cast<uint8_t>(~(1U << bit));
+        Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+
+        bank.refresh();
+
+        for (int signal = 0; signal < 8; ++signal)
+        {
+            REQUIRE(bank.inputActive(signal) == (signal == bit));
+        }
+    }
+}
+
+TEST_CASE("logical input 7 (4c close button) comes from GPIOB bit 0")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    port.registers[{ADDR, GPIOB}] = 0xFE;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+
+    bank.refresh();
+
+    REQUIRE(bank.inputActive(7));
+    REQUIRE_FALSE(bank.inputActive(0));
+}
+
+TEST_CASE("GPIOA bit 7 low (the 1t LED output pin) does not make any input active")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    port.registers[{ADDR, GPIOA}] = 0x7F;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+
+    bank.refresh();
+
+    for (int signal = 0; signal < 8; ++signal)
+    {
+        REQUIRE_FALSE(bank.inputActive(signal));
+    }
+}
+
+TEST_CASE("GPIOB bits 1-7 low (output pins) do not make input 7 active")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    port.registers[{ADDR, GPIOB}] = 0x01;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+
+    bank.refresh();
+
+    REQUIRE_FALSE(bank.inputActive(7));
+}
+
+TEST_CASE("inputActive is false for a bit outside 0-7")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    port.registers[{ADDR, GPIOA}] = 0x00;
+    port.registers[{ADDR, GPIOB}] = 0x00;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+
+    bank.refresh();
+
+    REQUIRE_FALSE(bank.inputActive(-1));
+    REQUIRE_FALSE(bank.inputActive(8));
+}
+
 TEST_CASE("refresh() within the interval does no I2C traffic; after advanceBy(interval) it reads again")
 {
     FakeI2cPort port;
@@ -74,10 +173,9 @@ TEST_CASE("refresh() within the interval does no I2C traffic; after advanceBy(in
     REQUIRE(port.readCount == readsAfterFirst);
     REQUIRE(port.writes.size() == writesAfterFirst);
 
-    clock.advanceBy(INTERVAL);
-    bank.refresh();
-    // each refresh reads GPIOA plus an IODIRB read-back (brown-out detection)
-    REQUIRE(port.readCount == readsAfterFirst + 2);
+    runAgain(bank, clock);
+    // each refresh reads GPIOA, GPIOB, plus an IODIRB read-back (brown-out detection)
+    REQUIRE(port.readCount == readsAfterFirst + 3);
 }
 
 TEST_CASE("setOutput(3, true) is written to OLATB as 0x08 on the next refresh, and an unchanged latch is not rewritten")
@@ -89,14 +187,79 @@ TEST_CASE("setOutput(3, true) is written to OLATB as 0x08 on the next refresh, a
 
     bank.setOutput(3, true);
     REQUIRE(bank.outputOn(3));
-    clock.advanceBy(INTERVAL);
-    bank.refresh();
+    runAgain(bank, clock);
     REQUIRE(reg(port, OLATB) == 0x08);
 
     const size_t writes = port.writes.size();
-    clock.advanceBy(INTERVAL);
-    bank.refresh();
+    runAgain(bank, clock);
     REQUIRE(port.writes.size() == writes);
+}
+
+TEST_CASE("setOutput(0, true) (1t LED) writes OLATA 0x80 and does not rewrite OLATB")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.refresh();
+
+    bank.setOutput(0, true);
+    runAgain(bank, clock);
+
+    REQUIRE(bank.outputOn(0));
+    REQUIRE(reg(port, OLATA) == 0x80);
+    REQUIRE(writesTo(port, OLATB) == 1);
+}
+
+TEST_CASE("setOutput(7, true) writes OLATB 0x80 and does not rewrite OLATA")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.refresh();
+
+    bank.setOutput(7, true);
+    runAgain(bank, clock);
+
+    REQUIRE(bank.outputOn(7));
+    REQUIRE(reg(port, OLATB) == 0x80);
+    REQUIRE(writesTo(port, OLATA) == 1);
+}
+
+TEST_CASE("setting an output to the value it already has does not rewrite its latch")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.setOutput(0, true);
+    bank.setOutput(5, true);
+    bank.refresh();
+    const size_t writes = port.writes.size();
+
+    bank.setOutput(0, true);
+    bank.setOutput(5, true);
+    runAgain(bank, clock);
+
+    REQUIRE(port.writes.size() == writes);
+}
+
+TEST_CASE("setOutput clears a bit, and a bit outside 0-7 is ignored")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.setOutput(4, true);
+    bank.refresh();
+
+    bank.setOutput(4, false);
+    bank.setOutput(8, true);
+    bank.setOutput(-1, true);
+    runAgain(bank, clock);
+
+    REQUIRE_FALSE(bank.outputOn(4));
+    REQUIRE_FALSE(bank.outputOn(8));
+    REQUIRE_FALSE(bank.outputOn(-1));
+    REQUIRE(reg(port, OLATB) == 0x00);
+    REQUIRE(reg(port, OLATA) == 0x00);
 }
 
 TEST_CASE("an output set before the first refresh is flushed once the chip first answers")
@@ -111,44 +274,47 @@ TEST_CASE("an output set before the first refresh is flushed once the chip first
     REQUIRE_FALSE(bank.ok());
 
     port.failing = false;
-    clock.advanceBy(INTERVAL);
-    bank.refresh();
+    runAgain(bank, clock);
     REQUIRE(bank.ok());
-    REQUIRE(reg(port, OLATB) == 0x01);
+    REQUIRE(reg(port, OLATA) == 0x80);
 }
 
-TEST_CASE("a NACK makes ok() false and inputActive false even if the register says low; recovery rewrites config and latch")
+TEST_CASE("a NACK makes ok() false and inputActive false even if the register says low; recovery rewrites config and latches")
 {
     FakeI2cPort port;
     FakeClock clock;
-    port.registers[{ADDR, GPIOA}] = 0xFE; // bit 0 low
+    port.registers[{ADDR, GPIOA}] = 0xFE; // input 0 low
+    port.registers[{ADDR, GPIOB}] = 0xFE; // input 7 low
     Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.setOutput(0, true);
     bank.setOutput(1, true);
     bank.refresh();
     REQUIRE(bank.ok());
     REQUIRE(bank.inputActive(0));
+    REQUIRE(bank.inputActive(7));
 
     port.failing = true;
-    clock.advanceBy(INTERVAL);
-    bank.refresh();
+    runAgain(bank, clock);
     REQUIRE_FALSE(bank.ok());
     REQUIRE_FALSE(bank.inputActive(0));
+    REQUIRE_FALSE(bank.inputActive(7));
 
-    // chip "power-cycled": config registers lost
-    port.registers[{ADDR, IODIRA}] = 0x00;
+    // chip "power-cycled": config registers and latches lost
+    port.registers[{ADDR, IODIRA}] = 0xFF;
     port.registers[{ADDR, IODIRB}] = 0xFF;
     port.registers[{ADDR, GPPUA}] = 0x00;
+    port.registers[{ADDR, GPPUB}] = 0x00;
+    port.registers[{ADDR, OLATA}] = 0x00;
     port.registers[{ADDR, OLATB}] = 0x00;
     port.failing = false;
-    clock.advanceBy(INTERVAL);
-    bank.refresh();
+    runAgain(bank, clock);
 
     REQUIRE(bank.ok());
-    REQUIRE(reg(port, IODIRA) == 0xFF);
-    REQUIRE(reg(port, IODIRB) == 0x00);
-    REQUIRE(reg(port, GPPUA) == 0xFF);
+    requireConfigured(port);
+    REQUIRE(reg(port, OLATA) == 0x80);
     REQUIRE(reg(port, OLATB) == 0x02);
     REQUIRE(bank.inputActive(0));
+    REQUIRE(bank.inputActive(7));
 }
 
 TEST_CASE("a silent chip reset (IODIRB back to 0xFF, no NACK) is detected as a fault and re-initialized on the next run")
@@ -156,6 +322,7 @@ TEST_CASE("a silent chip reset (IODIRB back to 0xFF, no NACK) is detected as a f
     FakeI2cPort port;
     FakeClock clock;
     Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.setOutput(0, true);
     bank.setOutput(1, true);
     bank.refresh();
     REQUIRE(bank.ok());
@@ -164,15 +331,15 @@ TEST_CASE("a silent chip reset (IODIRB back to 0xFF, no NACK) is detected as a f
     port.registers[{ADDR, IODIRA}] = 0xFF;
     port.registers[{ADDR, IODIRB}] = 0xFF;
     port.registers[{ADDR, GPPUA}] = 0x00;
+    port.registers[{ADDR, GPPUB}] = 0x00;
+    port.registers[{ADDR, OLATA}] = 0x00;
     port.registers[{ADDR, OLATB}] = 0x00;
-    clock.advanceBy(INTERVAL);
-    bank.refresh();
+    runAgain(bank, clock);
     REQUIRE_FALSE(bank.ok());
 
-    clock.advanceBy(INTERVAL);
-    bank.refresh();
+    runAgain(bank, clock);
     REQUIRE(bank.ok());
-    REQUIRE(reg(port, IODIRB) == 0x00);
-    REQUIRE(reg(port, GPPUA) == 0xFF);
+    requireConfigured(port);
+    REQUIRE(reg(port, OLATA) == 0x80);
     REQUIRE(reg(port, OLATB) == 0x02);
 }
