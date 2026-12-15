@@ -132,8 +132,8 @@ All new native-testable logic; only the I2C shim is hardware-guarded.
   inputs per tick, writes the output latches only when dirty, exposes `ok()`
   after any NACK. Mirrors `MatrixScanner`'s cache-then-forward pattern. Its
   public bit numbers are logical signals 0–7 in SRC8 order; it owns the
-  logical-to-physical pin table for the GPA7/GPB0 swap above (firmware change
-  pending as of 2026-12-15, see the board doc §4).
+  logical-to-physical pin table for the GPA7/GPB0 swap above, held in
+  `Mcp23017PinMap` (implemented 2026-12-15, see the board doc §4).
 - `ExpanderDigitalInput` / `ExpanderDigitalOutput`: forward to one bit of a
   bank's cache, mirroring `MatrixDigitalInput`/`LedPairOutput`.
 - Station: reuse `IndependentLedPairDriver` + `IndependentLedPairOutput` for the
