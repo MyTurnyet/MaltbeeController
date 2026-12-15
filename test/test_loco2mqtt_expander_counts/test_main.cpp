@@ -15,6 +15,22 @@ namespace
         addresses[channel - 1] = address;
         return addresses;
     }
+
+    // The highest channel's state message reaches the poll as TurnoutFeedback.
+    template <int N>
+    void requireHighestChannelFeedback()
+    {
+        FakeMqttTransport transport;
+        const auto addresses = addressesWithChannel<N>(N, 77);
+        BasicLoco2MqttFeedbackSource<N> source(transport, addresses);
+
+        transport.deliver("loconet/turnout/77/state", "CLOSED");
+
+        TurnoutFeedback feedback{};
+        REQUIRE(source.poll(feedback));
+        REQUIRE(feedback.address == N);
+        REQUIRE(feedback.position == TurnoutPosition::Closed);
+    }
 }
 
 TEST_CASE("channel 16 publishes to loconet/turnout/<address>/set (N=16)")
@@ -75,4 +91,9 @@ TEST_CASE("a state message on a configured address becomes a pollable TurnoutFee
     REQUIRE(source.poll(feedback));
     REQUIRE(feedback.address == 5);
     REQUIRE(feedback.position == TurnoutPosition::Thrown);
+}
+
+TEST_CASE("channel 16's state message becomes a pollable TurnoutFeedback (N=16, feedback source)")
+{
+    requireHighestChannelFeedback<16>();
 }
