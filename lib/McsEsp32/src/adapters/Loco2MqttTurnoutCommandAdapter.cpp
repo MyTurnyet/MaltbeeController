@@ -29,3 +29,5 @@ void BasicLoco2MqttTurnoutCommandAdapter<N>::send(const int address, const Turno
 
 template class BasicLoco2MqttTurnoutCommandAdapter<12>;
 template class BasicLoco2MqttTurnoutCommandAdapter<4>;
+template class BasicLoco2MqttTurnoutCommandAdapter<8>;
+template class BasicLoco2MqttTurnoutCommandAdapter<16>;
