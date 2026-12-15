@@ -261,22 +261,25 @@ ribbon.
   to the unconfirmed red/green blink, and logs one serial line. On recovery the
   chip's IODIR/GPPU and output latches are rewritten, so a power-cycled tile
   recovers without a head reboot.
-- **Firmware change pending for the 3.2 pin swap.** As of 2026-12-15 the
-  firmware still assumes GPA = 8 inputs, GPB = 8 outputs. `Mcp23017Bank` must
-  change; nothing above it should:
-  - Keep its public interface in logical signal numbers 0-7 (SRC8 order), and
-    own a fixed logical-to-physical pin table matching 3.2.
-  - Initialize IODIRA `0x7F`, IODIRB `0x01`, GPPUA `0x7F`, GPPUB `0x01`.
-  - Read inputs from GPIOA (bits 0-6) and GPIOB (bit 0); write outputs to
-    OLATA (bit 7) and OLATB (bits 1-7), each only when its own half is dirty.
+- **Firmware implements the 3.2 pin swap (done 2026-12-15).** Only
+  `Mcp23017Bank` changed; nothing above it did:
+  - Its public interface stays in logical signal numbers 0-7 (SRC8 order).
+    `Mcp23017PinMap` (`lib/McsEsp32/src/domain/Mcp23017PinMap.h`) holds the
+    fixed logical-to-physical table from 3.2 and derives the register masks.
+  - Init writes IODIRA `0x7F`, IODIRB `0x01`, GPPUA `0x7F`, GPPUB `0x01`, then
+    OLATA and OLATB.
+  - Inputs come from GPIOA (bits 0-6) and GPIOB (bit 0); GPIOA bit 7 and GPIOB
+    bits 1-7 are output levels and are ignored. Outputs go to OLATA (bit 7)
+    and OLATB (bits 1-7), each written only when its own latch is dirty.
   - Brown-out read-back: IODIRB must read `0x01` (power-on reset value is
     `0xFF`).
-  - Bus cost per refresh rises from two register reads to three (GPIOA,
-    GPIOB, IODIRB). If that hurts, GPIOA and GPIOB are adjacent registers and
-    can be read in one sequential transfer, which would need a multi-byte read
-    on `I2cPort`.
+  - Bus cost per refresh is three register reads (GPIOA, GPIOB, IODIRB), up
+    from two. If that hurts, GPIOA and GPIOB are adjacent registers and can be
+    read in one sequential transfer, which needs a multi-byte read on
+    `I2cPort`.
   - `TileChannelMap`, `ExpanderDigitalInput`/`Output` and
-    `ExpanderTurnoutStation` stay as they are.
+    `ExpanderTurnoutStation` are unchanged, and their test suites pass
+    unedited.
 - Channel numbering is fixed by chip population: a 4-turnout tile (chip A only)
   still counts as 8 channels in firmware; channels 5-8 of that tile read
   inactive and log a fault for chip B.
@@ -318,7 +321,7 @@ ribbon.
 - **Resolved 2026-12-15: GPA7/GPB7.** Confirmed output-only in the current
   datasheet. Mitigation chosen: swap the 4c close-button input onto GPB0 and
   the 1t thrown-LED output onto GPA7 (section 3.2, 3.2.1). The matching
-  `Mcp23017Bank` firmware change (section 4) is still to do.
+  `Mcp23017Bank` firmware change (section 4) is done.
 
 - PCB layout, connector part numbers, regulator choice, board outline (builder).
 - Whether any existing panel wires LEDs to pin 6 ("+") instead of ground; pin 6
