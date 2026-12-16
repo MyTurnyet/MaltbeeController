@@ -14,6 +14,8 @@ struct BasicWebFormSubmission
     std::string brokerHost;
     std::string brokerPort;
     std::array<std::string, N> channelTurnoutAddresses;
+    // "two-button" or "toggle"; anything else submits as two-button.
+    std::array<std::string, N> channelInputModes;
 };
 
 using WebFormSubmission = BasicWebFormSubmission<12>;

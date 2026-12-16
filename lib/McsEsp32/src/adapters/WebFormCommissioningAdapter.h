@@ -42,10 +42,7 @@ public:
 
         for (int i = 0; i < N; ++i)
         {
-            const std::string addressText =
-                form.channelTurnoutAddresses[i].empty() ? "0" : form.channelTurnoutAddresses[i];
-            response = session_.apply(
-                CommandLineParser::parse("turnout " + std::to_string(i + 1) + " address " + addressText));
+            response = applyChannel(i, form);
             if (response != "OK\n")
             {
                 return response;
@@ -80,12 +77,34 @@ public:
         {
             form.channelTurnoutAddresses[i] =
                 config.channelTurnoutAddresses[i] == 0 ? "" : std::to_string(config.channelTurnoutAddresses[i]);
+            form.channelInputModes[i] = inputModeName(config.channelInputModes[i]);
         }
 
         return form;
     }
 
 private:
+    std::string applyChannel(const int index, const BasicWebFormSubmission<N>& form)
+    {
+        const std::string channel = "turnout " + std::to_string(index + 1);
+        const std::string address = form.channelTurnoutAddresses[index];
+        const std::string response =
+            session_.apply(CommandLineParser::parse(channel + " address " + (address.empty() ? "0" : address)));
+        if (response != "OK\n")
+        {
+            return response;
+        }
+        return session_.apply(CommandLineParser::parse(channel + " mode " + modeWord(form.channelInputModes[index])));
+    }
+
+    // Only the two known words reach the parser; blank or unknown is two-button.
+    [[nodiscard]] std::string modeWord(const std::string& submitted) const
+    {
+        ChannelInputMode mode = ChannelInputMode::TwoButton;
+        parseInputMode(submitted, mode);
+        return inputModeName(mode);
+    }
+
     BasicCommissioningSession<N>& session_;
 };
 
