@@ -16,7 +16,7 @@ public:
     constexpr Mcp23017Pin(const Mcp23017Port port, const int bit) : port_(port), bit_(bit) {}
 
     [[nodiscard]] constexpr Mcp23017Port port() const { return port_; }
-    [[nodiscard]] constexpr int bit() const { return bit_; }
+    [[nodiscard]] constexpr int bitNumber() const { return bit_; }
     [[nodiscard]] constexpr uint8_t mask() const { return static_cast<uint8_t>(1U << bit_); }
     [[nodiscard]] constexpr bool isOn(const Mcp23017Port port) const { return port_ == port; }
 

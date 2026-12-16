@@ -1,13 +1,17 @@
 #define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
 
+// Arduino.h defines this function-like macro on every ESP32 build. Defining it
+// here makes the native test fail the way the ESP32 build would if the pin map
+// ever names a member bit() again.
+#define bit(b) (1UL << (b))
 #include "domain/Mcp23017PinMap.h"
 
 namespace
 {
 bool samePin(const Mcp23017Pin& actual, const Mcp23017Port port, const int bit)
 {
-    return actual.port() == port && actual.bit() == bit;
+    return actual.port() == port && actual.bitNumber() == bit;
 }
 }
 
