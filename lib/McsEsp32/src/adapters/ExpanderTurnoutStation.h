@@ -2,28 +2,30 @@
 
 #include "domain/Button.h"
 #include "domain/Indicator.h"
-#include "domain/Turnout.h"
 #include "domain/TurnoutIndicator.h"
-#include "application/TurnoutControl.h"
 #include "ports/Clock.h"
 #include "ports/DigitalInput.h"
 #include "ports/DigitalOutput.h"
 #include "ports/TurnoutCommandPort.h"
+#include "../domain/ConfirmedPosition.h"
 #include "../domain/IndependentLedPairDriver.h"
+#include "../ports/TurnoutIntent.h"
 #include "IndependentLedPairOutput.h"
 
-// Two-button (throw / close) turnout station for expander-backed tiles.
-// Owns no GPIO: inputs and the closed/thrown LED outputs are supplied by
-// the caller (typically ExpanderDigitalInput/Output). Self-referential
-// (driver_ and the indicators hold references into sibling members), so
-// copy and assignment are deleted.
+// One turnout channel on an expander tile. Owns no GPIO: inputs and the
+// closed/thrown LED outputs are supplied by the caller (typically
+// ExpanderDigitalInput/Output). An injected TurnoutIntent turns the two
+// inputs' press edges into commands (TwoButton or Toggle, decision D3).
+// The LEDs only ever show confirmed feedback. begin() and clearIndicator()
+// forget the confirmed position, so a Toggle press acts on what the LEDs show
+// (decision D4). Self-referential (driver_ and the indicators hold references
+// into sibling members), so copy and assignment are deleted.
 class ExpanderTurnoutStation
 {
 public:
-    ExpanderTurnoutStation(int address, const char* name, DigitalInput& throwInput, DigitalInput& closeInput,
-                           DigitalOutput& closedLed, DigitalOutput& thrownLed, Clock& clock,
-                           TurnoutCommandPort& commandPort, unsigned long blinkIntervalMs,
-                           LedPairColor defaultColor);
+    ExpanderTurnoutStation(int address, DigitalInput& throwInput, DigitalInput& closeInput,
+                           DigitalOutput& closedLed, DigitalOutput& thrownLed, Clock& clock, TurnoutIntent& intent,
+                           unsigned long blinkIntervalMs, LedPairColor defaultColor);
 
     ExpanderTurnoutStation(const ExpanderTurnoutStation&) = delete;
     ExpanderTurnoutStation& operator=(const ExpanderTurnoutStation&) = delete;
@@ -34,10 +36,14 @@ public:
     void clearIndicator();
     void setIdentifying(bool active);
 
+    [[nodiscard]] ConfirmedPosition confirmedPosition() const;
+
 private:
     static constexpr unsigned long DEBOUNCE_MS = 30;
 
-    Turnout turnout_;
+    void updateButtons();
+
+    const int address_;
     Button throwButton_;
     Button closeButton_;
     IndependentLedPairDriver driver_;
@@ -46,5 +52,6 @@ private:
     Indicator closedIndicator_;
     Indicator thrownIndicator_;
     TurnoutIndicator turnoutIndicator_;
-    TurnoutControl control_;
+    TurnoutIntent& intent_;
+    ConfirmedPosition confirmed_;
 };

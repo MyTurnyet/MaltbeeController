@@ -31,6 +31,7 @@
 #include "adapters/WiFiLink.h"
 #include "application/BankHealthMonitor.h"
 #include "application/BrokerAddressResolver.h"
+#include "application/ChannelIntents.h"
 #include "application/CollisionReporter.h"
 #include "application/CommissioningSession.h"
 #include "application/MqttPresenceAnnouncer.h"
@@ -111,8 +112,9 @@ namespace
             , closeGated(closeRaw)
             , thrownLed(bank, slot.throwBit)
             , closedLed(bank, slot.closeBit)
-            , station(channelIndex + 1, ("T" + std::to_string(channelIndex + 1)).c_str(), throwGated, closeGated,
-                      closedLed, thrownLed, clock, commandPort, BLINK_INTERVAL_MS, DEFAULT_LED_COLOR)
+            , intents(channelIndex + 1, commandPort)
+            , station(channelIndex + 1, throwGated, closeGated, closedLed, thrownLed, clock,
+                      intents.forMode(ChannelInputMode::TwoButton), BLINK_INTERVAL_MS, DEFAULT_LED_COLOR)
         {
         }
 
@@ -126,6 +128,7 @@ namespace
         GatedDigitalInput closeGated;
         ExpanderDigitalOutput thrownLed;
         ExpanderDigitalOutput closedLed;
+        ChannelIntents intents;
         ExpanderTurnoutStation station;
     };
 }

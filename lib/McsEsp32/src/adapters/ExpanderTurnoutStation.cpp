@@ -1,12 +1,11 @@
 #include "ExpanderTurnoutStation.h"
 
-ExpanderTurnoutStation::ExpanderTurnoutStation(const int address, const char* name, DigitalInput& throwInput,
+ExpanderTurnoutStation::ExpanderTurnoutStation(const int address, DigitalInput& throwInput,
                                                DigitalInput& closeInput, DigitalOutput& closedLed,
-                                               DigitalOutput& thrownLed, Clock& clock,
-                                               TurnoutCommandPort& commandPort,
+                                               DigitalOutput& thrownLed, Clock& clock, TurnoutIntent& intent,
                                                const unsigned long blinkIntervalMs,
                                                const LedPairColor defaultColor)
-    : turnout_(address, name, TurnoutPosition::Closed, false, false)
+    : address_(address)
     , throwButton_(throwInput, clock, DEBOUNCE_MS)
     , closeButton_(closeInput, clock, DEBOUNCE_MS)
     , driver_(closedLed, thrownLed, clock, blinkIntervalMs, defaultColor)
@@ -15,35 +14,51 @@ ExpanderTurnoutStation::ExpanderTurnoutStation(const int address, const char* na
     , closedIndicator_(green_)
     , thrownIndicator_(red_)
     , turnoutIndicator_(thrownIndicator_, closedIndicator_)
-    , control_(throwButton_, closeButton_, turnout_, turnoutIndicator_, commandPort)
+    , intent_(intent)
 {
 }
 
 void ExpanderTurnoutStation::begin()
 {
     driver_.begin();
-    turnoutIndicator_.clear();
+    clearIndicator();
 }
 
 void ExpanderTurnoutStation::update()
 {
+    updateButtons();
+    intent_.onPresses({throwButton_.wasPressed(), closeButton_.wasPressed()}, confirmed_);
+    driver_.update();
+}
+
+void ExpanderTurnoutStation::updateButtons()
+{
     throwButton_.update();
     closeButton_.update();
-    control_.update();
-    driver_.update();
 }
 
 void ExpanderTurnoutStation::applyFeedback(const TurnoutFeedback feedback)
 {
-    control_.applyFeedback(feedback);
+    if (feedback.address != address_)
+    {
+        return;
+    }
+    confirmed_ = ConfirmedPosition(feedback.position);
+    turnoutIndicator_.display(feedback.position);
 }
 
 void ExpanderTurnoutStation::clearIndicator()
 {
+    confirmed_ = ConfirmedPosition();
     turnoutIndicator_.clear();
 }
 
 void ExpanderTurnoutStation::setIdentifying(const bool active)
 {
     driver_.setIdentifying(active);
+}
+
+ConfirmedPosition ExpanderTurnoutStation::confirmedPosition() const
+{
+    return confirmed_;
 }
