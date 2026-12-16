@@ -4,19 +4,20 @@
 
 #include "ports/Clock.h"
 #include "../domain/Mcp23017PinMap.h"
+#include "../ports/BankHealth.h"
 #include "../ports/I2cPort.h"
 
 // One MCP23017 (BANK=0) on a tile: 8 active-low inputs with pull-ups and 8
 // outputs. The public bit numbers are logical signals 0-7 in SRC8 order;
 // Mcp23017PinMap translates them to physical pins (inputs GPA0-6 + GPB0,
 // outputs GPA7 + GPB1-7, because GPA7/GPB7 are output-only).
-class Mcp23017Bank
+class Mcp23017Bank final : public BankHealth
 {
 public:
     Mcp23017Bank(I2cPort& port, uint8_t address, Clock& clock, unsigned long refreshIntervalMs);
 
     void refresh();
-    [[nodiscard]] bool ok() const;
+    [[nodiscard]] bool ok() const override;
     [[nodiscard]] bool inputActive(int bit) const;
     void setOutput(int bit, bool on);
     [[nodiscard]] bool outputOn(int bit) const;
