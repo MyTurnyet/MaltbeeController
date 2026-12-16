@@ -171,3 +171,36 @@ TEST_CASE("validate rejects a channel address above 2048")
 
     REQUIRE_FALSE(config.validate().empty());
 }
+
+TEST_CASE("every channel defaults to the TwoButton input mode")
+{
+    for (const ChannelInputMode mode : NodeConfig::factoryDefault().channelInputModes)
+    {
+        REQUIRE(mode == ChannelInputMode::TwoButton);
+    }
+}
+
+TEST_CASE("withChannelInputMode sets the addressed channel (1-based) without mutating the original")
+{
+    const NodeConfig original = NodeConfig::factoryDefault();
+
+    const NodeConfig updated = original.withChannelInputMode(12, ChannelInputMode::Toggle);
+
+    REQUIRE(updated.channelInputModes[11] == ChannelInputMode::Toggle);
+    REQUIRE(updated.channelInputModes[0] == ChannelInputMode::TwoButton);
+    REQUIRE(original.channelInputModes[11] == ChannelInputMode::TwoButton);
+}
+
+TEST_CASE("withChannelInputMode ignores an out-of-range channel number")
+{
+    const NodeConfig original = NodeConfig::factoryDefault();
+
+    const NodeConfig below = original.withChannelInputMode(0, ChannelInputMode::Toggle);
+    const NodeConfig above = original.withChannelInputMode(13, ChannelInputMode::Toggle);
+
+    for (int i = 0; i < NodeConfig::kChannelCount; ++i)
+    {
+        REQUIRE(below.channelInputModes[i] == ChannelInputMode::TwoButton);
+        REQUIRE(above.channelInputModes[i] == ChannelInputMode::TwoButton);
+    }
+}
