@@ -46,7 +46,7 @@
 #include "domain/TileChannelMap.h"
 
 #ifndef TILE_COUNT
-#error "TILE_COUNT must be defined by the build environment (esp32tile8 / esp32tile16)"
+#error "TILE_COUNT must be defined by the build environment (esp32tile8 / esp32tile16 / esp32tile24 / esp32tile32)"
 #endif
 
 namespace

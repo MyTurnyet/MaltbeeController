@@ -90,5 +90,7 @@ template class BasicCaptivePortalServer<12>;
 template class BasicCaptivePortalServer<4>;
 template class BasicCaptivePortalServer<8>;
 template class BasicCaptivePortalServer<16>;
+template class BasicCaptivePortalServer<24>;
+template class BasicCaptivePortalServer<32>;
 
 #endif
