@@ -32,12 +32,15 @@ public:
             return "OK\n";
 
         case CommandKind::TurnoutAddress:
-            if (command.intArg < 1 || command.intArg > N)
+            if (!isChannel(command.intArg))
             {
-                return "error: turnout channel must be between 1 and " + std::to_string(N) + "\n";
+                return channelRangeError();
             }
             draft_ = draft_.withChannelAddress(command.intArg, command.intArg2);
             return "OK\n";
+
+        case CommandKind::TurnoutMode:
+            return applyTurnoutMode(command);
 
         case CommandKind::Show:
             return formatShow();
@@ -77,6 +80,34 @@ public:
     }
 
 private:
+    [[nodiscard]] bool isChannel(const int channel) const
+    {
+        return channel >= 1 && channel <= N;
+    }
+
+    [[nodiscard]] std::string channelRangeError() const
+    {
+        return "error: turnout channel must be between 1 and " + std::to_string(N) + "\n";
+    }
+
+    std::string applyTurnoutMode(const ParsedCommand& command)
+    {
+        if (!isChannel(command.intArg))
+        {
+            return channelRangeError();
+        }
+        draft_ = draft_.withChannelInputMode(command.intArg, command.inputMode);
+        return "OK\n";
+    }
+
+    [[nodiscard]] std::string formatChannel(const int index) const
+    {
+        const int address = draft_.channelTurnoutAddresses[index];
+        const std::string addressText = address == 0 ? std::string("(unconfigured)") : std::to_string(address);
+        return "turnout " + std::to_string(index + 1) + ": " + addressText + " (" +
+               inputModeName(draft_.channelInputModes[index]) + ")\n";
+    }
+
     [[nodiscard]] std::string formatErrors(const std::vector<std::string>& errors) const
     {
         std::string result = "invalid config:\n";
@@ -96,9 +127,7 @@ private:
                   ":" + std::to_string(draft_.brokerPort) + "\n";
         for (int i = 0; i < N; ++i)
         {
-            const int address = draft_.channelTurnoutAddresses[i];
-            result += "turnout " + std::to_string(i + 1) + ": " +
-                      (address == 0 ? std::string("(unconfigured)") : std::to_string(address)) + "\n";
+            result += formatChannel(i);
         }
         return result;
     }

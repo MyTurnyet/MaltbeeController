@@ -47,6 +47,43 @@ namespace
             return false;
         }
     }
+
+    ParsedCommand parseTurnoutAddress(const std::vector<std::string>& tokens)
+    {
+        ParsedCommand command;
+        command.kind = CommandKind::TurnoutAddress;
+        if (!parseInt(tokens[1], command.intArg))
+        {
+            return invalid("turnout channel must be a number");
+        }
+        return parseInt(tokens[3], command.intArg2) ? command : invalid("turnout address must be a number");
+    }
+
+    ParsedCommand parseTurnoutMode(const std::vector<std::string>& tokens)
+    {
+        ParsedCommand command;
+        command.kind = CommandKind::TurnoutMode;
+        if (!parseInt(tokens[1], command.intArg))
+        {
+            return invalid("turnout channel must be a number");
+        }
+        return parseInputMode(tokens[3], command.inputMode) ? command
+                                                             : invalid("turnout mode must be toggle or two-button");
+    }
+
+    ParsedCommand parseTurnout(const std::vector<std::string>& tokens)
+    {
+        const std::string keyword = tokens.size() == 4 ? tokens[2] : "";
+        if (keyword == "address")
+        {
+            return parseTurnoutAddress(tokens);
+        }
+        if (keyword == "mode")
+        {
+            return parseTurnoutMode(tokens);
+        }
+        return invalid("usage: turnout <n> address <address> | turnout <n> mode toggle|two-button");
+    }
 }
 
 ParsedCommand CommandLineParser::parse(const std::string& line)
@@ -110,25 +147,7 @@ ParsedCommand CommandLineParser::parse(const std::string& line)
 
     if (verb == "turnout")
     {
-        if (tokens.size() != 4 || tokens[2] != "address")
-        {
-            return invalid("usage: turnout <n> address <address>");
-        }
-        int channel = 0;
-        if (!parseInt(tokens[1], channel))
-        {
-            return invalid("turnout channel must be a number");
-        }
-        int address = 0;
-        if (!parseInt(tokens[3], address))
-        {
-            return invalid("turnout address must be a number");
-        }
-        ParsedCommand command;
-        command.kind = CommandKind::TurnoutAddress;
-        command.intArg = channel;
-        command.intArg2 = address;
-        return command;
+        return parseTurnout(tokens);
     }
 
     if (verb == "show")

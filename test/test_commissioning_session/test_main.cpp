@@ -255,3 +255,58 @@ TEST_CASE("draft reflects the current in-progress config, including after a muta
 
     REQUIRE(session.draft().nodeId == 5);
 }
+
+TEST_CASE("turnout mode sets the channel's input mode in the draft")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+
+    ParsedCommand command;
+    command.kind = CommandKind::TurnoutMode;
+    command.intArg = 2;
+    command.inputMode = ChannelInputMode::Toggle;
+
+    REQUIRE(session.apply(command) == "OK\n");
+    REQUIRE(session.draft().channelInputModes[1] == ChannelInputMode::Toggle);
+}
+
+TEST_CASE("turnout mode with an out-of-range channel reports an error and changes nothing")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+
+    ParsedCommand command;
+    command.kind = CommandKind::TurnoutMode;
+    command.intArg = 13;
+    command.inputMode = ChannelInputMode::Toggle;
+
+    REQUIRE(session.apply(command) == "error: turnout channel must be between 1 and 12\n");
+    for (const ChannelInputMode mode : session.draft().channelInputModes)
+    {
+        REQUIRE(mode == ChannelInputMode::TwoButton);
+    }
+}
+
+TEST_CASE("show prints each channel's input mode after its address")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+
+    ParsedCommand address;
+    address.kind = CommandKind::TurnoutAddress;
+    address.intArg = 1;
+    address.intArg2 = 5;
+    session.apply(address);
+    ParsedCommand mode;
+    mode.kind = CommandKind::TurnoutMode;
+    mode.intArg = 2;
+    mode.inputMode = ChannelInputMode::Toggle;
+    session.apply(mode);
+
+    ParsedCommand show;
+    show.kind = CommandKind::Show;
+    const std::string response = session.apply(show);
+
+    REQUIRE(response.find("turnout 1: 5 (two-button)\n") != std::string::npos);
+    REQUIRE(response.find("turnout 2: (unconfigured) (toggle)\n") != std::string::npos);
+}
