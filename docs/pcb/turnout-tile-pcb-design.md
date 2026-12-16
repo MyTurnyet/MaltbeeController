@@ -7,8 +7,8 @@ unchanged. Rationale and alternatives considered are in
 `../superpowers/specs/2026-12-15-esp32-expander-tile-design.md`; the firmware
 plan is `../superpowers/plans/2026-12-15-esp32-expander-tile.md`.
 
-**Status:** firmware builds (`esp32tile8`; `esp32tile16` pending an `mcs-net`
-bump, see `CLAUDE.md`). **PCB layout, connector part numbers, regulator
+**Status:** firmware builds for 1 to 4 tiles (`esp32tile8`, `esp32tile16`,
+`esp32tile24`, `esp32tile32`; Flash 85.9%, sizes in `CLAUDE.md`). **PCB layout, connector part numbers, regulator
 choice and board outline are outstanding** and left to the builder. Nothing
 here has been verified on hardware.
 
