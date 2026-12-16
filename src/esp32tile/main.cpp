@@ -62,6 +62,10 @@ namespace
     constexpr unsigned long SETUP_TRIGGER_HOLD_MS = 3000;
     constexpr unsigned long BLINK_INTERVAL_MS = 500;
     constexpr LedPairColor DEFAULT_LED_COLOR = LedPairColor::Red;
+    // Loco2MQTT republishes every turnout's state every 30 s (not retained).
+    // 2.5 intervals: one lost message is tolerated, two in a row mean unknown.
+    constexpr unsigned long STATE_STALE_AFTER_MS = 75000;
+    constexpr ExpanderStationSettings STATION_SETTINGS{BLINK_INTERVAL_MS, DEFAULT_LED_COLOR, STATE_STALE_AFTER_MS};
     constexpr unsigned long RETRY_INTERVAL_MS = 5000;
     constexpr unsigned long BROKER_RESOLVE_INTERVAL_MS = 60000;
     constexpr unsigned long IDENTIFY_DURATION_MS = 10000;
@@ -115,7 +119,7 @@ namespace
             , closedLed(bank, slot.closeBit)
             , intents(channelIndex + 1, commandPort)
             , station(channelIndex + 1, throwGated, closeGated, closedLed, thrownLed, clock,
-                      intents.forMode(inputMode), BLINK_INTERVAL_MS, DEFAULT_LED_COLOR)
+                      intents.forMode(inputMode), STATION_SETTINGS)
         {
         }
 

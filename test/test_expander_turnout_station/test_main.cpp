@@ -13,12 +13,13 @@ namespace
     constexpr unsigned long DEBOUNCE_MS = 30;
     constexpr unsigned long BLINK_MS = 500;
     constexpr int ADDRESS = 101;
+    constexpr unsigned long STALE_MS = 75000;
 
     struct Rig
     {
         explicit Rig(const ChannelInputMode mode = ChannelInputMode::TwoButton)
             : station{ADDRESS, throwInput, closeInput, closedLed, thrownLed, clock, intents.forMode(mode),
-                      BLINK_MS, LedPairColor::Red}
+                      ExpanderStationSettings{BLINK_MS, LedPairColor::Red, STALE_MS}}
         {
             station.begin();
         }
@@ -261,4 +262,53 @@ TEST_CASE("toggle: the close input being active sends nothing")
     rig.pressDebounced();
 
     REQUIRE(rig.commandPort.sentCommands.empty());
+}
+
+TEST_CASE("a confirmed position is forgotten once no state message arrives within the stale window")
+{
+    Rig rig;
+    rig.station.applyFeedback({ADDRESS, TurnoutPosition::Thrown});
+    rig.clock.advanceBy(STALE_MS - 1);
+    rig.station.update();
+    REQUIRE(rig.station.confirmedPosition() == ConfirmedPosition(TurnoutPosition::Thrown));
+
+    rig.clock.advanceBy(1);
+    rig.station.update();
+    REQUIRE_FALSE(rig.station.confirmedPosition().isKnown());
+}
+
+TEST_CASE("a stale position falls back to the unconfirmed blink")
+{
+    Rig rig;
+    rig.station.applyFeedback({ADDRESS, TurnoutPosition::Thrown});
+    rig.clock.advanceBy(STALE_MS);
+    rig.station.update();
+    const bool thrownBefore = rig.thrownLed.isSet();
+    rig.clock.advanceBy(BLINK_MS);
+    rig.station.update();
+
+    REQUIRE(rig.thrownLed.isSet() != thrownBefore);
+    REQUIRE(rig.exactlyOneLit());
+}
+
+TEST_CASE("each state message restarts the stale window")
+{
+    Rig rig;
+    rig.station.applyFeedback({ADDRESS, TurnoutPosition::Closed});
+    rig.clock.advanceBy(STALE_MS - 1);
+    rig.station.applyFeedback({ADDRESS, TurnoutPosition::Closed});
+    rig.clock.advanceBy(STALE_MS - 1);
+    rig.station.update();
+
+    REQUIRE(rig.station.confirmedPosition() == ConfirmedPosition(TurnoutPosition::Closed));
+}
+
+TEST_CASE("Toggle: a press after the position goes stale sends Closed")
+{
+    Rig rig(ChannelInputMode::Toggle);
+    rig.station.applyFeedback({ADDRESS, TurnoutPosition::Closed});
+    rig.clock.advanceBy(STALE_MS);
+    rig.pressThrowAndRelease();
+
+    REQUIRE(rig.lastSent() == TurnoutPosition::Closed);
 }
