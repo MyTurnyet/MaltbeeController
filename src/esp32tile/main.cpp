@@ -31,6 +31,7 @@
 #include "adapters/WiFiLink.h"
 #include "application/BankHealthMonitor.h"
 #include "application/BrokerAddressResolver.h"
+#include "application/CollisionReporter.h"
 #include "application/CommissioningSession.h"
 #include "application/MqttPresenceAnnouncer.h"
 #include "domain/BootMode.h"
@@ -196,6 +197,7 @@ BrokerAddressResolver brokerAddressResolver(mdnsResolver, systemClock, BROKER_RE
 MqttLink mqttLink(systemClock, RETRY_INTERVAL_MS, mqttClientId, mqttWillTopic, mqttWillMessage, brokerAddressResolver);
 
 NodeIdentityGuard identityGuard(ownMac.lastFourHexDigits());
+CollisionReporter collisionReporter(identityGuard, ownMac.lastFourHexDigits(), "node", uartPort);
 MqttPresenceAnnouncer presenceAnnouncer(mqttLink, systemClock, runningConfig.nodeId, ownMac.lastFourHexDigits());
 IdentifyModeTimer identifyTimer(systemClock, IDENTIFY_DURATION_MS);
 
@@ -314,13 +316,7 @@ void loop()
     setupTrigger.update();
 
     const bool collision = identityGuard.collisionDetected();
-    static bool collisionLogged = false;
-    if (collision && !collisionLogged)
-    {
-        uartPort.write("NodeId collision detected: this node is " + ownMac.lastFourHexDigits() +
-                        ", another node claiming this node id is " + identityGuard.observedMac() + "\n");
-        collisionLogged = true;
-    }
+    collisionReporter.update();
 
     for (auto& channel : channels)
     {
