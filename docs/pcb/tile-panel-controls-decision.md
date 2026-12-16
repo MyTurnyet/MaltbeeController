@@ -19,8 +19,8 @@
   LED return on pin 5). Existing SRC8 panels use two buttons.
 - **Unknown state is real.** Until the first state message arrives, and after the
   station clears its indicator (MQTT down, nodeId collision, invalid config, I2C bank
-  fault), the station shows the red/green alternating blink. The board doc (section 5)
-  records that Loco2MQTT does not replay state.
+  fault), the station shows the red/green alternating blink. (The board doc once said
+  Loco2MQTT does not replay state; it republishes every 30 s, see open question 1.)
 
 ## 2. Decisions
 
@@ -59,9 +59,10 @@ behave exactly as before.
   position. The MQTT command stays `THROWN`/`CLOSED`, never "toggle", so a duplicated
   or retried message is harmless.
 - Repeated presses before feedback arrives send the **same** target (no alternating).
-- **When the position is unknown, a press sends Closed.** Rationale: Loco2MQTT does not
-  replay state, so "ignore presses while unknown" could leave a turnout impossible to
-  operate from the panel. Closed is the conservative default, and the resulting
+- **When the position is unknown, a press sends Closed.** Rationale: state arrives only
+  on change or on Loco2MQTT's 30 s republish, so "ignore presses while unknown" could
+  leave a turnout unoperable from the panel for up to 30 s, or indefinitely if no
+  state ever arrives for it. Closed is the conservative default, and the resulting
   feedback resolves the unknown state.
 - **Clearing the indicator also forgets the confirmed position**, so the button always
   acts on what the operator can see on the LEDs.
@@ -107,15 +108,18 @@ the chip-to-connector routing does.
 - **PCB:** the section 3.2 pin table changes and the GPA7/GPB7 warning is resolved.
   Layout routing for the 1t and 4c signals differs from the original plan.
 - **Operation:** in Toggle mode, a press while the state is unknown may move a turnout to
-  Closed even if the operator expected Thrown. Accepted: it is the only way to recover
-  without a state replay, and the LEDs show the result.
+  Closed even if the operator expected Thrown. Accepted: it lets the operator act without
+  waiting for the next republish, and the LEDs show the result.
 
 ## 4. Open questions
 
-1. **Periodic state publishing.** Paige expects the server to publish turnout state
-   regularly. The board doc says Loco2MQTT does not replay state. Which is true, and are
-   state messages retained? If state is republished on a known interval, add a staleness
-   timeout (no message for N intervals = unknown). If not, no staleness timeout.
+1. **Resolved 2026-12-16: periodic state publishing.** Paige confirmed Loco2MQTT
+   publishes each turnout's state to `loconet/turnout/<address>/state` every 30 s and
+   on change, not retained. Implemented: a per-station staleness timeout of 75 s
+   (2.5 intervals, so one lost message is tolerated). No state message for that long
+   makes the position unknown, which clears the indicator to the alternating blink;
+   a Toggle press then sends Closed (D4). `StateFreshness`, `ExpanderStationSettings`
+   and `STATE_STALE_AFTER_MS` in `src/esp32tile/main.cpp`.
 2. Where crossover pairing (D5) and ladder routes (D6) are implemented.
 3. Bench-check the 3-lead LED's green brightness at 3.3 V and pick the resistor value
    (section 3.4).

@@ -285,7 +285,9 @@ the panel wiring and one per-channel setting do.
   *confirmed* position as an absolute `THROWN`/`CLOSED` command. Repeated
   presses before feedback send the same target. With the position unknown
   (LEDs blinking), a press sends `CLOSED`. A channel whose indicator is
-  cleared (MQTT down, collision, bank fault) forgets its confirmed position.
+  cleared (MQTT down, collision, bank fault) forgets its confirmed position,
+  and so does one that hears no state message for 75 s (Loco2MQTT republishes
+  every 30 s). This timeout applies in both modes.
 
 ## 4. Firmware notes affecting the hardware
 
@@ -348,9 +350,12 @@ the panel wiring and one per-channel setting do.
    mid-chain cable cuts off every downstream tile too, so test with the LAST
    tile in the chain. After replug the firmware reinitializes the chip
    ("I2C recovered" line, no head reboot), but the LEDs show the unconfirmed
-   alternating blink until the next state message arrives for each turnout:
-   Loco2MQTT does not replay state, so toggle or re-command each turnout to
-   refresh its LEDs.
+   alternating blink until the next state message arrives for each turnout.
+   Loco2MQTT republishes every turnout's state every 30 s, so every LED should
+   settle within 30 s without touching a button.
+7. **State timeout.** With a turnout showing a steady colour, stop Loco2MQTT
+   (or disconnect it from LocoNet so it stops publishing while the broker stays
+   up). Within about 75 s that turnout's LEDs return to the alternating blink.
 
 ---
 

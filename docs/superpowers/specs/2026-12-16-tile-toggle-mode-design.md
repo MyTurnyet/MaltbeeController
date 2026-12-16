@@ -71,8 +71,19 @@ to Unknown and blink. Its `name` parameter is dropped (only `Turnout` used it).
 
 ## D4 staleness timeout
 
-Gated on Paige's answer about periodic and retained state publishing. Not built
-unless she confirms periodic publishing.
+Paige confirmed (2026-12-16) that Loco2MQTT publishes each turnout's state every
+30 s and on change, not retained, so it is built:
+
+- `domain/StateFreshness` (clock + window): `markFresh()` on each state message,
+  `isStale()` once the window has passed since the last one; never stale before the
+  first message; correct across a `millis()` wrap.
+- `ExpanderTurnoutStation` marks freshness in `applyFeedback()` and, at the start of
+  `update()` (before the intent sees the presses), clears its indicator when the
+  confirmed position is known and stale. Applies in both input modes.
+- The window, blink interval and default colour travel together in
+  `ExpanderStationSettings`, keeping the constructor at eight parameters.
+- `STATE_STALE_AFTER_MS = 75000` in `src/esp32tile/main.cpp`: 2.5 republish
+  intervals, so one lost message is tolerated and two in a row mean unknown.
 
 ## Testing
 

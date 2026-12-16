@@ -29,6 +29,6 @@ includes. Commits use Arlo notation.
 - [x] **8. Web form.** Mode select, submission field, adapter round trip.
 - [x] **9. Root.** `src/esp32tile/main.cpp` picks each channel's intent from
   the stored mode. Checkpoint 3: native suite; ESP32 builds run by Paige.
-- [ ] **10. Staleness timeout.** Gated on Paige's answer.
+- [x] **10. Staleness timeout.** Gated on Paige's answer; confirmed 30 s republish, built with a 75 s window.
 - [x] **11. Docs.** D2 wiring and mode setting in the board doc, decision-record
   link, `CLAUDE.md`.
