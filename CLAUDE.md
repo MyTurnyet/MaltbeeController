@@ -1035,15 +1035,15 @@ references into both).
 
 - **Channel count 32:** `mcs-net` is pinned at `v0.5.0`, which instantiates `BasicLoco2MqttStateSource<16>`, `<24>` and `<32>`. `BasicNvsConfigStore` and `BasicCaptivePortalServer` (`#ifdef ARDUINO`, checked only by the ESP32 builds) are instantiated at `<32>` for the tile build, beside `<12>` and `<4>`. `BasicLoco2MqttFeedbackSource` and `BasicLoco2MqttTurnoutCommandAdapter` are still instantiated at `<8>`, `<16>`, `<24>` and `<32>` because `test_loco2mqtt_expander_counts` exercises each of those counts. **A different channel count needs a `template class` line in each of those four `.cpp` files, and a matching `mcs-net` instantiation.**
 - **Absent tiles report as faults:** the build polls all 8 chip addresses (tiles 0-3, chips A and B). A head board with fewer tiles logs one "I2C fault on tile N chip A/B" line per absent chip at boot, and those chips are retried every 5 ms. Their buttons read inactive and their LEDs stay on the unconfirmed blink. A missing tile looks the same as a disconnected one until a commissioned "tiles fitted" setting exists.
-- **Build sizes (measured 2026-12-16, `mcs-net` v0.5.0, framework-arduinoespressif32 3.20017):**
+- **Build sizes (measured 2026-12-16 after the toggle-mode/staleness merge `a601f3f`, `mcs-net` v0.5.0, framework-arduinoespressif32 3.20017; `esp32node4` last measured before that merge):**
 
   | Environment | Tiles / channels | Flash | RAM |
   |---|---|---|---|
-  | `esp32tile32` | 4 / 32 | 85.9% (1,125,549 B) | 16.8% (54,992 B) |
+  | `esp32tile32` | 4 / 32 | 86.3% (1,131,169 B) | 16.9% (55,320 B) |
   | `esp32node4` | (node board) | 84.1% (1,101,865 B) | 16.9% (55,216 B) |
-  | `esp32dev` | (12-channel panel) | 84.1% (1,102,673 B) | 17.4% (56,952 B) |
+  | `esp32dev` | (12-channel panel) | 84.4% (1,106,837 B) | 17.4% (57,104 B) |
 
-  Flash is of the 1,310,720 B app partition, RAM of 327,680 B. Before the 8/16/24-channel builds were dropped, `esp32tile8` measured 85.9% Flash (1,125,401 B) and 16.7% RAM (54,792 B): each extra tile cost under 200 B of Flash and about 70 B of RAM. The ~85% Flash is the shared WiFi/MQTT/web-server stack, not the tile count.
+  Flash is of the 1,310,720 B app partition, RAM of 327,680 B. Before the 8/16/24-channel builds were dropped, `esp32tile8` measured 85.9% Flash (1,125,401 B) and 16.7% RAM (54,792 B): each extra tile cost under 200 B of Flash and about 70 B of RAM. The ~85% Flash is the shared WiFi/MQTT/web-server stack, not the tile count. Toggle mode plus the state timeout cost `esp32tile32` +5,620 B Flash / +328 B RAM (from 1,125,549 / 54,992 B) and `esp32dev` +4,164 B / +152 B (from 1,102,673 / 56,952 B; the panel only picks up the shared config, serial and form changes).
 - **GPA7/GPB7 resolved (2026-12-15), firmware done.** Both pins are output-only on the MCP23017 (datasheet DS20001952 rev D, June 2022, and later; the part number did not change). Decided with Paige: keep the MCP23017 and swap one input with one output per chip — the 4c close-button input moves to GPB0 and the 1t thrown-LED output to GPA7. Full table in `docs/pcb/turnout-tile-pcb-design.md` §3.2; the firmware side lives entirely in `Mcp23017Bank`/`Mcp23017PinMap` (see the bullet above). `TileChannelMap`, the expander I/O adapters and `ExpanderTurnoutStation` did not change.
 - **Cross-family nodeId sharing:** `PresenceTopics` uses the shared `panel/<nodeId>/...` topics, so a tile head and a panel or node4 board commissioned with the same `nodeId` mutually trigger collision lockout and identify-blink, same as the cross-family note in sub-projects #8/#9.
 - PCB layout is outstanding; hardware bring-up is unverified (checklist in the board doc).

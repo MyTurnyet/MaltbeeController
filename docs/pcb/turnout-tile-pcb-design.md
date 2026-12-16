@@ -8,7 +8,7 @@ unchanged. Rationale and alternatives considered are in
 plan is `../superpowers/plans/2026-12-15-esp32-expander-tile.md`.
 
 **Status:** one firmware build, `esp32tile32`, for 1 to 4 tiles (Flash
-85.9%, sizes in `CLAUDE.md`). **PCB layout, connector part numbers, regulator
+86.3%, sizes in `CLAUDE.md`). **PCB layout, connector part numbers, regulator
 choice and board outline are outstanding** and left to the builder. Nothing
 here has been verified on hardware.
 
