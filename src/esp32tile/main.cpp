@@ -1,6 +1,5 @@
 #include <Arduino.h>
 
-#include <array>
 #include <deque>
 #include <string>
 
@@ -30,6 +29,7 @@
 #include "adapters/TwoWireI2cPort.h"
 #include "adapters/WebFormCommissioningAdapter.h"
 #include "adapters/WiFiLink.h"
+#include "application/BankHealthMonitor.h"
 #include "application/BrokerAddressResolver.h"
 #include "application/CommissioningSession.h"
 #include "application/MqttPresenceAnnouncer.h"
@@ -168,6 +168,17 @@ std::deque<Mcp23017Bank> banks = [] {
     return built;
 }();
 
+// One health monitor per bank, in bank-index order. Must be declared after
+// banks and uartPort: each monitor holds references into both.
+std::deque<BankHealthMonitor> bankMonitors = [] {
+    std::deque<BankHealthMonitor> built;
+    for (int index = 0; index < kBankCount; ++index)
+    {
+        built.emplace_back(banks[index], index, uartPort);
+    }
+    return built;
+}();
+
 ArduinoDigitalOutput networkStatusLedGpio(NETWORK_STATUS_LED_GPIO, /*activeLow=*/false);
 ArduinoDigitalOutput activityLedGpio(ACTIVITY_LED_GPIO, /*activeLow=*/false);
 StatusLedDriver networkStatusLedDriver(networkStatusLedGpio, systemClock, NETWORK_LED_SLOW_BLINK_MS,
@@ -219,26 +230,12 @@ namespace
         }
     }
 
-    // One serial line per bank health edge. Banks start "assumed healthy" so a
-    // tile missing at boot reports its fault after the first refresh.
+    // One serial line per bank health edge (see BankHealthMonitor).
     void logBankHealthEdges()
     {
-        static std::array<bool, kBankCount> wasOk = [] {
-            std::array<bool, kBankCount> initial{};
-            initial.fill(true);
-            return initial;
-        }();
-
-        for (int index = 0; index < kBankCount; ++index)
+        for (auto& monitor : bankMonitors)
         {
-            const bool ok = banks[index].ok();
-            if (ok == wasOk[index])
-            {
-                continue;
-            }
-            const std::string where = "tile " + std::to_string(index / 2) + " chip " + (index % 2 == 0 ? "A" : "B");
-            uartPort.write(ok ? "I2C recovered on " + where + "\n" : "I2C fault on " + where + "\n");
-            wasOk[index] = ok;
+            monitor.update();
         }
     }
 }
