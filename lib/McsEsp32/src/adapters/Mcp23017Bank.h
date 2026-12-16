@@ -31,6 +31,7 @@ private:
     bool readInputs();
     bool readInput(Mcp23017Port port);
     bool verifyStillConfigured();
+    bool directionStillSet(Mcp23017Port port);
     bool flushDirtyLatches();
     bool flushLatch(Mcp23017Port port);
     bool writeLatch(Mcp23017Port port);

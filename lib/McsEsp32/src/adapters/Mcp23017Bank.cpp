@@ -4,7 +4,6 @@ namespace
 {
 // BANK=0 register addresses: each A register is followed by its B twin.
 constexpr uint8_t IODIR_BASE = 0x00;
-constexpr uint8_t IODIRB = 0x01;
 constexpr uint8_t GPPU_BASE = 0x0C;
 constexpr uint8_t GPIO_BASE = 0x12;
 constexpr uint8_t OLAT_BASE = 0x14;
@@ -92,12 +91,19 @@ bool Mcp23017Bank::readInput(const Mcp23017Port port)
 }
 
 // Brown-out detection: a chip that reset silently still ACKs but reverts
-// IODIRB to 0xFF (every pin an input, outputs high-Z). Treat that as a fault
-// so the next run re-initializes it and rewrites both output latches.
+// both IODIR registers to 0xFF (every pin an input, outputs high-Z). Treat a
+// mismatch on either as a fault so the next run re-initializes the chip and
+// rewrites both output latches.
 bool Mcp23017Bank::verifyStillConfigured()
 {
-    uint8_t iodirb = 0xFF;
-    return port_.readRegister(address_, IODIRB, iodirb) && iodirb == pinMap_.directionMask(Mcp23017Port::B);
+    return directionStillSet(Mcp23017Port::A) && directionStillSet(Mcp23017Port::B);
+}
+
+bool Mcp23017Bank::directionStillSet(const Mcp23017Port port)
+{
+    uint8_t direction = 0xFF;
+    return port_.readRegister(address_, registerFor(IODIR_BASE, port), direction) &&
+           direction == pinMap_.directionMask(port);
 }
 
 bool Mcp23017Bank::flushDirtyLatches()
