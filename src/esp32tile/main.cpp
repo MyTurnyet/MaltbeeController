@@ -104,7 +104,8 @@ namespace
     // held in a std::deque, which never relocates its elements.
     struct TileChannel
     {
-        TileChannel(const int channelIndex, Mcp23017Bank& bank, Clock& clock, TurnoutCommandPort& commandPort)
+        TileChannel(const int channelIndex, Mcp23017Bank& bank, Clock& clock, TurnoutCommandPort& commandPort,
+                    const ChannelInputMode inputMode)
             : slot(tileChannelSlot(channelIndex))
             , throwRaw(bank, slot.throwBit)
             , closeRaw(bank, slot.closeBit)
@@ -114,7 +115,7 @@ namespace
             , closedLed(bank, slot.closeBit)
             , intents(channelIndex + 1, commandPort)
             , station(channelIndex + 1, throwGated, closeGated, closedLed, thrownLed, clock,
-                      intents.forMode(ChannelInputMode::TwoButton), BLINK_INTERVAL_MS, DEFAULT_LED_COLOR)
+                      intents.forMode(inputMode), BLINK_INTERVAL_MS, DEFAULT_LED_COLOR)
         {
         }
 
@@ -215,7 +216,8 @@ std::deque<TileChannel> channels = [] {
     std::deque<TileChannel> built;
     for (int i = 0; i < kChannels; ++i)
     {
-        built.emplace_back(i, banks[tileBankIndex(tileChannelSlot(i))], systemClock, activityTrackingCommandPort);
+        built.emplace_back(i, banks[tileBankIndex(tileChannelSlot(i))], systemClock, activityTrackingCommandPort,
+                           runningConfig.channelInputModes[i]);
     }
     return built;
 }();
