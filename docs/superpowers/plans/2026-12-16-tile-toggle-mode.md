@@ -11,24 +11,24 @@ includes. Commits use Arlo notation.
 
 ## Tasks
 
-- [ ] **1. D7 completion.** IODIRA read-back fault; channel-level pin tests
+- [x] **1. D7 completion.** IODIRA read-back fault; channel-level pin tests
   (channels 0, 1, 3, 4, 15); fault test with a B-port input. Checkpoint 1:
   native suite.
-- [ ] **2. ConfirmedPosition.** Value type and `toggleTarget()`.
-- [ ] **3. Intents.** `TurnoutIntent`, `PanelPresses`, `TwoButtonIntent`,
+- [x] **2. ConfirmedPosition.** Value type and `toggleTarget()`.
+- [x] **3. Intents.** `TurnoutIntent`, `PanelPresses`, `TwoButtonIntent`,
   `ToggleIntent`, `ChannelIntents`.
-- [ ] **4. Station.** `ExpanderTurnoutStation` composes an injected intent and
+- [x] **4. Station.** `ExpanderTurnoutStation` composes an injected intent and
   keeps a `ConfirmedPosition`; Toggle-mode station tests; existing cases moved to
   `TwoButtonIntent` with no assertion weakened. `main.cpp` passes
   `ChannelIntents::forMode(TwoButton)`. Checkpoint 2: native suite.
-- [ ] **5. Config field.** `ChannelInputMode`, `channelInputModes`,
+- [x] **5. Config field.** `ChannelInputMode`, `channelInputModes`,
   `withChannelInputMode`.
-- [ ] **6. NVS.** `KeyValueStore` port, `NodeConfigCodec<N>` (backward
+- [x] **6. NVS.** `KeyValueStore` port, `NodeConfigCodec<N>` (backward
   compatibility test), `NvsConfigStore` rewired.
-- [ ] **7. Serial.** `turnout <n> mode ...` and mode in `show`.
-- [ ] **8. Web form.** Mode select, submission field, adapter round trip.
-- [ ] **9. Root.** `src/esp32tile/main.cpp` picks each channel's intent from
+- [x] **7. Serial.** `turnout <n> mode ...` and mode in `show`.
+- [x] **8. Web form.** Mode select, submission field, adapter round trip.
+- [x] **9. Root.** `src/esp32tile/main.cpp` picks each channel's intent from
   the stored mode. Checkpoint 3: native suite; ESP32 builds run by Paige.
 - [ ] **10. Staleness timeout.** Gated on Paige's answer.
-- [ ] **11. Docs.** D2 wiring and mode setting in the board doc, decision-record
+- [x] **11. Docs.** D2 wiring and mode setting in the board doc, decision-record
   link, `CLAUDE.md`.
