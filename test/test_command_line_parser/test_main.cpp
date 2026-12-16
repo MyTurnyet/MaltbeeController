@@ -129,3 +129,44 @@ TEST_CASE("blank line (whitespace only) is invalid")
 
     REQUIRE(command.kind == CommandKind::Invalid);
 }
+
+TEST_CASE("parses turnout mode toggle")
+{
+    const ParsedCommand command = CommandLineParser::parse("turnout 3 mode toggle");
+
+    REQUIRE(command.kind == CommandKind::TurnoutMode);
+    REQUIRE(command.intArg == 3);
+    REQUIRE(command.inputMode == ChannelInputMode::Toggle);
+}
+
+TEST_CASE("parses turnout mode two-button")
+{
+    const ParsedCommand command = CommandLineParser::parse("turnout 12 mode two-button");
+
+    REQUIRE(command.kind == CommandKind::TurnoutMode);
+    REQUIRE(command.intArg == 12);
+    REQUIRE(command.inputMode == ChannelInputMode::TwoButton);
+}
+
+TEST_CASE("turnout mode with an unknown mode word is invalid and names the choices")
+{
+    const ParsedCommand command = CommandLineParser::parse("turnout 3 mode single");
+
+    REQUIRE(command.kind == CommandKind::Invalid);
+    REQUIRE(command.errorMessage == "turnout mode must be toggle or two-button");
+}
+
+TEST_CASE("turnout mode with a non-numeric channel is invalid")
+{
+    const ParsedCommand command = CommandLineParser::parse("turnout x mode toggle");
+
+    REQUIRE(command.kind == CommandKind::Invalid);
+}
+
+TEST_CASE("a turnout command with neither address nor mode shows both usages")
+{
+    const ParsedCommand command = CommandLineParser::parse("turnout 3 colour red");
+
+    REQUIRE(command.kind == CommandKind::Invalid);
+    REQUIRE(command.errorMessage == "usage: turnout <n> address <address> | turnout <n> mode toggle|two-button");
+}

@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "adapters/Mcp23017Bank.h"
+#include "domain/TileChannelMap.h"
 #include "support/FakeI2cPort.h"
 #include "testing/FakeClock.h"
 
@@ -46,6 +47,53 @@ void runAgain(Mcp23017Bank& bank, FakeClock& clock)
     clock.advanceBy(INTERVAL);
     bank.refresh();
 }
+
+struct Pin
+{
+    uint8_t reg;
+    uint8_t mask;
+};
+
+void requireInputOn(const int bit, const Pin pin)
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    port.registers[{ADDR, pin.reg}] = static_cast<uint8_t>(~pin.mask);
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.refresh();
+    REQUIRE(bank.inputActive(bit));
+}
+
+void requireOutputOn(const int bit, const Pin pin)
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.setOutput(bit, true);
+    bank.refresh();
+    REQUIRE(reg(port, pin.reg) == pin.mask);
+}
+
+struct ChannelPins
+{
+    Pin throwIn;
+    Pin closeIn;
+    Pin thrownOut;
+    Pin closedOut;
+};
+
+void requireChannelPins(const int channel, const uint8_t chipAddress, const ChannelPins& pins)
+{
+    const TileChannelSlot slot = tileChannelSlot(channel);
+    REQUIRE(tileChipAddress(slot.tile, slot.chip) == chipAddress);
+    requireInputOn(slot.throwBit, pins.throwIn);
+    requireInputOn(slot.closeBit, pins.closeIn);
+    requireOutputOn(slot.throwBit, pins.thrownOut);
+    requireOutputOn(slot.closeBit, pins.closedOut);
+}
+
+constexpr ChannelPins FIRST_GROUP{{GPIOA, 0x01}, {GPIOA, 0x02}, {OLATA, 0x80}, {OLATB, 0x02}};
+constexpr ChannelPins FOURTH_GROUP{{GPIOA, 0x40}, {GPIOB, 0x01}, {OLATB, 0x40}, {OLATB, 0x80}};
 }
 
 TEST_CASE("ok() is false before the first refresh and true after a successful one")
@@ -174,8 +222,8 @@ TEST_CASE("refresh() within the interval does no I2C traffic; after advanceBy(in
     REQUIRE(port.writes.size() == writesAfterFirst);
 
     runAgain(bank, clock);
-    // each refresh reads GPIOA, GPIOB, plus an IODIRB read-back (brown-out detection)
-    REQUIRE(port.readCount == readsAfterFirst + 3);
+    // each refresh reads GPIOA, GPIOB, plus IODIRA and IODIRB read-backs (brown-out detection)
+    REQUIRE(port.readCount == readsAfterFirst + 4);
 }
 
 TEST_CASE("setOutput(3, true) is written to OLATB as 0x08 on the next refresh, and an unchanged latch is not rewritten")
@@ -342,4 +390,46 @@ TEST_CASE("a silent chip reset (IODIRB back to 0xFF, no NACK) is detected as a f
     requireConfigured(port);
     REQUIRE(reg(port, OLATA) == 0x80);
     REQUIRE(reg(port, OLATB) == 0x02);
+}
+
+TEST_CASE("an IODIRA read-back mismatch (no NACK) is a fault and re-initializes on the next run")
+{
+    FakeI2cPort port;
+    FakeClock clock;
+    Mcp23017Bank bank(port, ADDR, clock, INTERVAL);
+    bank.refresh();
+    REQUIRE(bank.ok());
+
+    port.registers[{ADDR, IODIRA}] = 0xFF;
+    runAgain(bank, clock);
+    REQUIRE_FALSE(bank.ok());
+
+    runAgain(bank, clock);
+    REQUIRE(bank.ok());
+    requireConfigured(port);
+}
+
+TEST_CASE("channel 0: throw in GPA0, close in GPA1, thrown out GPA7, closed out GPB1 on tile 0 chip A")
+{
+    requireChannelPins(0, 0x20, FIRST_GROUP);
+}
+
+TEST_CASE("channel 1: throw in GPA2, close in GPA3, thrown out GPB2, closed out GPB3")
+{
+    requireChannelPins(1, 0x20, {{GPIOA, 0x04}, {GPIOA, 0x08}, {OLATB, 0x04}, {OLATB, 0x08}});
+}
+
+TEST_CASE("channel 3: throw in GPA6, close in GPB0, thrown out GPB6, closed out GPB7")
+{
+    requireChannelPins(3, 0x20, FOURTH_GROUP);
+}
+
+TEST_CASE("channel 4 uses channel 0's pins on tile 0 chip B")
+{
+    requireChannelPins(4, 0x21, FIRST_GROUP);
+}
+
+TEST_CASE("channel 15 uses channel 3's pins on tile 1 chip B")
+{
+    requireChannelPins(15, 0x23, FOURTH_GROUP);
 }

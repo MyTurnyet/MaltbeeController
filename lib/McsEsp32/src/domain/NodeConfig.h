@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "ChannelInputMode.h"
+
 template <int N>
 struct BasicNodeConfig
 {
@@ -21,6 +23,8 @@ struct BasicNodeConfig
     std::string brokerHost;
     int brokerPort = 1883;
     std::array<int, kChannelCount> channelTurnoutAddresses{};
+    // Value-initialized to 0 = ChannelInputMode::TwoButton.
+    std::array<ChannelInputMode, kChannelCount> channelInputModes{};
 
     static BasicNodeConfig factoryDefault()
     {
@@ -56,6 +60,16 @@ struct BasicNodeConfig
         if (channel >= 1 && channel <= kChannelCount)
         {
             copy.channelTurnoutAddresses[channel - 1] = address;
+        }
+        return copy;
+    }
+
+    [[nodiscard]] BasicNodeConfig withChannelInputMode(const int channel, const ChannelInputMode mode) const
+    {
+        BasicNodeConfig copy = *this;
+        if (channel >= 1 && channel <= kChannelCount)
+        {
+            copy.channelInputModes[channel - 1] = mode;
         }
         return copy;
     }

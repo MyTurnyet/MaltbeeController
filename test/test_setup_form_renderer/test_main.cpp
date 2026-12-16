@@ -168,3 +168,27 @@ TEST_CASE("render includes a labeled input for each of the 4 turnout channels on
     REQUIRE(html.find("value='600'") != std::string::npos);
     REQUIRE(html.find("Turnout 5 Address") == std::string::npos);
 }
+
+TEST_CASE("render includes an input-mode select for each channel with both modes")
+{
+    const std::string html = SetupFormRenderer::render(emptyValues());
+
+    REQUIRE(html.find("Turnout 1 Mode") != std::string::npos);
+    REQUIRE(html.find("<select name='t1_mode'>") != std::string::npos);
+    REQUIRE(html.find("<select name='t12_mode'>") != std::string::npos);
+    REQUIRE(html.find("<option value='two-button'") != std::string::npos);
+    REQUIRE(html.find("<option value='toggle'") != std::string::npos);
+}
+
+TEST_CASE("render selects the channel's current mode, and two-button when the mode is blank")
+{
+    WebFormSubmission form = emptyValues();
+    form.channelInputModes[2] = "toggle";
+
+    const std::string html = SetupFormRenderer::render(form);
+
+    const std::string channel3 = html.substr(html.find("name='t3_mode'"));
+    REQUIRE(channel3.find("<option value='toggle' selected>") < channel3.find("</select>"));
+    const std::string channel1 = html.substr(html.find("name='t1_mode'"));
+    REQUIRE(channel1.find("<option value='two-button' selected>") < channel1.find("</select>"));
+}

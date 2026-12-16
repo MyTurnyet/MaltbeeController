@@ -13,6 +13,7 @@ choice and board outline are outstanding** and left to the builder. Nothing
 here has been verified on hardware.
 
 Related documents:
+- `tile-panel-controls-decision.md` — decisions D1-D7 on panel controls: the one-button-plus-bicolor-LED wiring (section 3.7), per-channel input mode, toggle semantics and the GPA7/GPB7 pin swap
 - `turnout-node-4ch-pcb-design.md` — the 4-turnout node board; the head board mirrors its status/setup/power choices where free
 - `turnout-panel-pcb-design.md` — the 12-turnout matrix board this family replaces for new panels
 
@@ -253,6 +254,41 @@ ribbon.
 
 ---
 
+### 3.7 Panel wiring: one button and one red/green LED per turnout
+
+Decision D2 in `tile-panel-controls-decision.md`. The default for an isolated
+turnout uses two panel holes instead of four. The tile does not change; only
+the panel wiring and one per-channel setting do.
+
+| Connector signal | Wire to |
+|---|---|
+| `t` input | One momentary pushbutton (other side to ground) |
+| `c` input | Nothing. Its 10 kΩ pull-up holds it inactive |
+| `t` output | Red anode of a 3-lead common-cathode red/green LED |
+| `c` output | Green anode of the same LED |
+| Pin 5 (ground) | The LED's common cathode |
+
+- Red means thrown, green means closed, and the red/green alternating blink
+  means unconfirmed. Both outputs on would show amber; the firmware never does that.
+- Resistor footprints per section 3.4, unchanged. The outputs are active-high,
+  so no firmware polarity change is needed.
+- **Common-anode LEDs, and illuminated buttons with common-anode LEDs, are not
+  supported.** They would need inverted outputs.
+- **Set the channel's input mode to toggle.** Every channel defaults to
+  two-button (throw input sends Thrown, close input sends Closed), so a
+  one-button channel does nothing useful until its mode is changed:
+  - Serial: `turnout <n> mode toggle`, then `save` and `reboot`. `show`
+    prints every channel's mode. `turnout <n> mode two-button` reverts it.
+  - Captive portal: each turnout has a Mode select (two-button/toggle).
+  - The mode is read at boot, so a change takes effect after the reboot.
+- **Toggle behaviour (D4):** a press sends the opposite of the last
+  *confirmed* position as an absolute `THROWN`/`CLOSED` command. Repeated
+  presses before feedback send the same target. With the position unknown
+  (LEDs blinking), a press sends `CLOSED`. A channel whose indicator is
+  cleared (MQTT down, collision, bank fault) forgets its confirmed position,
+  and so does one that hears no state message for 75 s (Loco2MQTT republishes
+  every 30 s). This timeout applies in both modes.
+
 ## 4. Firmware notes affecting the hardware
 
 - Bank refresh at most every 5 ms per `loop()` tick; reading 8 chips at 100 kHz
@@ -271,10 +307,11 @@ ribbon.
   - Inputs come from GPIOA (bits 0-6) and GPIOB (bit 0); GPIOA bit 7 and GPIOB
     bits 1-7 are output levels and are ignored. Outputs go to OLATA (bit 7)
     and OLATB (bits 1-7), each written only when its own latch is dirty.
-  - Brown-out read-back: IODIRB must read `0x01` (power-on reset value is
-    `0xFF`).
-  - Bus cost per refresh is three register reads (GPIOA, GPIOB, IODIRB), up
-    from two. If that hurts, GPIOA and GPIOB are adjacent registers and can be
+  - Brown-out read-back: IODIRA must read `0x7F` and IODIRB `0x01`
+    (power-on reset value is `0xFF` for both). Either mismatch is a fault,
+    so the next refresh re-initializes the chip.
+  - Bus cost per refresh is four register reads (GPIOA, GPIOB, IODIRA,
+    IODIRB), up from two. If that hurts, GPIOA and GPIOB are adjacent registers and can be
     read in one sequential transfer, which needs a multi-byte read on
     `I2cPort`.
   - `TileChannelMap`, `ExpanderDigitalInput`/`Output` and
@@ -301,6 +338,9 @@ ribbon.
    table; 1t is on GPA7, the rest on GPB1-7) and its brightness at 3.3 V is
    acceptable for the chosen resistor footprint. Also press the 4c close button
    of turnout 4 and confirm it registers, since it is the one input on GPB0.
+   For a one-button channel (section 3.7), set `turnout <n> mode toggle`,
+   save, reboot, and confirm successive presses alternate the turnout once
+   each state message arrives.
 5. **Collision.** Commission a second head with the same `nodeId`; within ~30 s
    both lock out buttons and the network LED fast-blinks.
 6. **Fault recovery (bench only).** Hot-unplug is a spec non-goal, so this is a
@@ -310,9 +350,12 @@ ribbon.
    mid-chain cable cuts off every downstream tile too, so test with the LAST
    tile in the chain. After replug the firmware reinitializes the chip
    ("I2C recovered" line, no head reboot), but the LEDs show the unconfirmed
-   alternating blink until the next state message arrives for each turnout:
-   Loco2MQTT does not replay state, so toggle or re-command each turnout to
-   refresh its LEDs.
+   alternating blink until the next state message arrives for each turnout.
+   Loco2MQTT republishes every turnout's state every 30 s, so every LED should
+   settle within 30 s without touching a button.
+7. **State timeout.** With a turnout showing a steady colour, stop Loco2MQTT
+   (or disconnect it from LocoNet so it stops publishing while the broker stays
+   up). Within about 75 s that turnout's LEDs return to the alternating blink.
 
 ---
 

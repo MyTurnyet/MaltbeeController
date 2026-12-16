@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "FirmwareVersion.h"
+#include "ChannelInputMode.h"
 #include "NodeConfig.h"
 #include "WebFormSubmission.h"
 #include "WifiScanFormatter.h"
@@ -65,11 +66,12 @@ public:
         html += "<label>Broker Host</label><input name='broker_host' value='" + escapeHtml(values.brokerHost) + "'>";
         html += "<label>Broker Port</label><input name='broker_port' type='number' value='"
             + escapeHtml(values.brokerPort) + "'>";
-        html += "<details><summary>Turnout Addresses</summary>";
+        html += "<details><summary>Turnout Addresses and Modes</summary>";
         html += "<p class='warning'>Leave a channel blank to leave it unconfigured.</p>";
         for (int i = 0; i < N; ++i)
         {
             html += renderChannelField(i + 1, values.channelTurnoutAddresses[i]);
+            html += renderModeField(i + 1, values.channelInputModes[i]);
         }
         html += "</details>";
         html += "<button type='submit'>Save</button>";
@@ -112,6 +114,22 @@ private:
         html += "<label>Turnout " + std::to_string(channelNumber) + " Address</label>";
         html += "<input name='" + fieldName + "' type='number' value='" + escapeHtml(address) + "'>";
         return html;
+    }
+
+    static std::string renderModeField(const int channelNumber, const std::string& mode)
+    {
+        const std::string selected = mode == inputModeName(ChannelInputMode::Toggle)
+            ? inputModeName(ChannelInputMode::Toggle) : inputModeName(ChannelInputMode::TwoButton);
+        std::string html = "<label>Turnout " + std::to_string(channelNumber) + " Mode</label>";
+        html += "<select name='t" + std::to_string(channelNumber) + "_mode'>";
+        html += renderModeOption(inputModeName(ChannelInputMode::TwoButton), selected);
+        html += renderModeOption(inputModeName(ChannelInputMode::Toggle), selected);
+        return html + "</select>";
+    }
+
+    static std::string renderModeOption(const std::string& value, const std::string& selected)
+    {
+        return "<option value='" + value + "'" + (value == selected ? " selected" : "") + ">" + value + "</option>";
     }
 
     static inline const std::string kStyle =

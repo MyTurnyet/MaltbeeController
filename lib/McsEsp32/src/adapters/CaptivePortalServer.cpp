@@ -81,6 +81,8 @@ BasicWebFormSubmission<N> BasicCaptivePortalServer<N>::readForm()
     {
         const std::string fieldName = "t" + std::to_string(i + 1) + "_address";
         form.channelTurnoutAddresses[i] = webServer_.arg(fieldName.c_str()).c_str();
+        const std::string modeField = "t" + std::to_string(i + 1) + "_mode";
+        form.channelInputModes[i] = webServer_.arg(modeField.c_str()).c_str();
     }
 
     return form;

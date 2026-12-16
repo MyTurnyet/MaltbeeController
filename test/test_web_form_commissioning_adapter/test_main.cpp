@@ -207,3 +207,45 @@ TEST_CASE("currentValues never reflects a stored wifi password")
     REQUIRE(values.wifiPassword.empty());
     REQUIRE(values.wifiSsid == "MyLayoutWifi");
 }
+
+TEST_CASE("a submitted channel mode is saved")
+{
+    FakeConfigStore store;
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+    WebFormSubmission form = validSubmission();
+    form.channelInputModes[1] = "toggle";
+
+    REQUIRE(adapter.submit(form) == "rebooting\n");
+    REQUIRE(store.load().channelInputModes[1] == ChannelInputMode::Toggle);
+    REQUIRE(store.load().channelInputModes[0] == ChannelInputMode::TwoButton);
+}
+
+TEST_CASE("a blank or unknown submitted mode saves two-button, even over a stored toggle")
+{
+    FakeConfigStore store;
+    store.save(NodeConfig::factoryDefault().withChannelInputMode(1, ChannelInputMode::Toggle)
+                   .withChannelInputMode(2, ChannelInputMode::Toggle));
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+    WebFormSubmission form = validSubmission();
+    form.channelInputModes[0] = "";
+    form.channelInputModes[1] = "<script>";
+
+    REQUIRE(adapter.submit(form) == "rebooting\n");
+    REQUIRE(store.load().channelInputModes[0] == ChannelInputMode::TwoButton);
+    REQUIRE(store.load().channelInputModes[1] == ChannelInputMode::TwoButton);
+}
+
+TEST_CASE("currentValues reports each channel's mode name")
+{
+    FakeConfigStore store;
+    store.save(NodeConfig::factoryDefault().withChannelInputMode(4, ChannelInputMode::Toggle));
+    CommissioningSession session(store);
+    WebFormCommissioningAdapter adapter(session);
+
+    const WebFormSubmission values = adapter.currentValues();
+
+    REQUIRE(values.channelInputModes[3] == "toggle");
+    REQUIRE(values.channelInputModes[0] == "two-button");
+}
