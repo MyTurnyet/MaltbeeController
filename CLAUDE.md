@@ -1037,8 +1037,9 @@ and logs one serial line per health edge.
   | `esp32tile24` | 3 / 24 | 85.9% (1,125,589 B) | 16.8% (54,928 B) |
   | `esp32tile32` | 4 / 32 | 85.9% (1,125,549 B) | 16.8% (54,992 B) |
   | `esp32node4` | (node board) | 84.1% (1,101,865 B) | 16.9% (55,216 B) |
+  | `esp32dev` | (12-channel panel) | 84.1% (1,102,673 B) | 17.4% (56,952 B) |
 
-  Flash is of the 1,310,720 B app partition, RAM of 327,680 B. Each extra tile costs well under 200 B of Flash and about 70 B of RAM; the ~85% Flash is the shared WiFi/MQTT/web-server stack, not the tile count. `esp32dev` (the 12-channel panel) has not been re-measured since the bump.
+  Flash is of the 1,310,720 B app partition, RAM of 327,680 B. Each extra tile costs well under 200 B of Flash and about 70 B of RAM; the ~85% Flash is the shared WiFi/MQTT/web-server stack, not the tile count.
 - **GPA7/GPB7 resolved (2026-12-15), firmware done.** Both pins are output-only on the MCP23017 (datasheet DS20001952 rev D, June 2022, and later; the part number did not change). Decided with Paige: keep the MCP23017 and swap one input with one output per chip — the 4c close-button input moves to GPB0 and the 1t thrown-LED output to GPA7. Full table in `docs/pcb/turnout-tile-pcb-design.md` §3.2; the firmware side lives entirely in `Mcp23017Bank`/`Mcp23017PinMap` (see the bullet above). `TileChannelMap`, the expander I/O adapters and `ExpanderTurnoutStation` did not change.
 - **Cross-family nodeId sharing:** `PresenceTopics` uses the shared `panel/<nodeId>/...` topics, so a tile head and a panel or node4 board commissioned with the same `nodeId` mutually trigger collision lockout and identify-blink, same as the cross-family note in sub-projects #8/#9.
 - PCB layout is outstanding; hardware bring-up is unverified (checklist in the board doc).
