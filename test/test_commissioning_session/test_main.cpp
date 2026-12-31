@@ -278,12 +278,12 @@ TEST_CASE("turnout mode with an out-of-range channel reports an error and change
     ParsedCommand command;
     command.kind = CommandKind::TurnoutMode;
     command.intArg = 13;
-    command.inputMode = ChannelInputMode::Toggle;
+    command.inputMode = ChannelInputMode::TwoButton;
 
     REQUIRE(session.apply(command) == "error: turnout channel must be between 1 and 12\n");
     for (const ChannelInputMode mode : session.draft().channelInputModes)
     {
-        REQUIRE(mode == ChannelInputMode::TwoButton);
+        REQUIRE(mode == ChannelInputMode::Toggle);
     }
 }
 
@@ -300,13 +300,13 @@ TEST_CASE("show prints each channel's input mode after its address")
     ParsedCommand mode;
     mode.kind = CommandKind::TurnoutMode;
     mode.intArg = 2;
-    mode.inputMode = ChannelInputMode::Toggle;
+    mode.inputMode = ChannelInputMode::TwoButton;
     session.apply(mode);
 
     ParsedCommand show;
     show.kind = CommandKind::Show;
     const std::string response = session.apply(show);
 
-    REQUIRE(response.find("turnout 1: 5 (two-button)\n") != std::string::npos);
-    REQUIRE(response.find("turnout 2: (unconfigured) (toggle)\n") != std::string::npos);
+    REQUIRE(response.find("turnout 1: 5 (toggle)\n") != std::string::npos);
+    REQUIRE(response.find("turnout 2: (unconfigured) (two-button)\n") != std::string::npos);
 }

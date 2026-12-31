@@ -214,18 +214,18 @@ TEST_CASE("a submitted channel mode is saved")
     CommissioningSession session(store);
     WebFormCommissioningAdapter adapter(session);
     WebFormSubmission form = validSubmission();
-    form.channelInputModes[1] = "toggle";
+    form.channelInputModes[1] = "two-button";
 
     REQUIRE(adapter.submit(form) == "rebooting\n");
-    REQUIRE(store.load().channelInputModes[1] == ChannelInputMode::Toggle);
-    REQUIRE(store.load().channelInputModes[0] == ChannelInputMode::TwoButton);
+    REQUIRE(store.load().channelInputModes[1] == ChannelInputMode::TwoButton);
+    REQUIRE(store.load().channelInputModes[0] == ChannelInputMode::Toggle);
 }
 
-TEST_CASE("a blank or unknown submitted mode saves two-button, even over a stored toggle")
+TEST_CASE("a blank or unknown submitted mode saves toggle, even over a stored two-button")
 {
     FakeConfigStore store;
-    store.save(NodeConfig::factoryDefault().withChannelInputMode(1, ChannelInputMode::Toggle)
-                   .withChannelInputMode(2, ChannelInputMode::Toggle));
+    store.save(NodeConfig::factoryDefault().withChannelInputMode(1, ChannelInputMode::TwoButton)
+                   .withChannelInputMode(2, ChannelInputMode::TwoButton));
     CommissioningSession session(store);
     WebFormCommissioningAdapter adapter(session);
     WebFormSubmission form = validSubmission();
@@ -233,19 +233,19 @@ TEST_CASE("a blank or unknown submitted mode saves two-button, even over a store
     form.channelInputModes[1] = "<script>";
 
     REQUIRE(adapter.submit(form) == "rebooting\n");
-    REQUIRE(store.load().channelInputModes[0] == ChannelInputMode::TwoButton);
-    REQUIRE(store.load().channelInputModes[1] == ChannelInputMode::TwoButton);
+    REQUIRE(store.load().channelInputModes[0] == ChannelInputMode::Toggle);
+    REQUIRE(store.load().channelInputModes[1] == ChannelInputMode::Toggle);
 }
 
 TEST_CASE("currentValues reports each channel's mode name")
 {
     FakeConfigStore store;
-    store.save(NodeConfig::factoryDefault().withChannelInputMode(4, ChannelInputMode::Toggle));
+    store.save(NodeConfig::factoryDefault().withChannelInputMode(4, ChannelInputMode::TwoButton));
     CommissioningSession session(store);
     WebFormCommissioningAdapter adapter(session);
 
     const WebFormSubmission values = adapter.currentValues();
 
-    REQUIRE(values.channelInputModes[3] == "toggle");
-    REQUIRE(values.channelInputModes[0] == "two-button");
+    REQUIRE(values.channelInputModes[3] == "two-button");
+    REQUIRE(values.channelInputModes[0] == "toggle");
 }

@@ -180,15 +180,15 @@ TEST_CASE("render includes an input-mode select for each channel with both modes
     REQUIRE(html.find("<option value='toggle'") != std::string::npos);
 }
 
-TEST_CASE("render selects the channel's current mode, and two-button when the mode is blank")
+TEST_CASE("render selects the channel's current mode, and toggle when the mode is blank")
 {
     WebFormSubmission form = emptyValues();
-    form.channelInputModes[2] = "toggle";
+    form.channelInputModes[2] = "two-button";
 
     const std::string html = SetupFormRenderer::render(form);
 
     const std::string channel3 = html.substr(html.find("name='t3_mode'"));
-    REQUIRE(channel3.find("<option value='toggle' selected>") < channel3.find("</select>"));
+    REQUIRE(channel3.find("<option value='two-button' selected>") < channel3.find("</select>"));
     const std::string channel1 = html.substr(html.find("name='t1_mode'"));
-    REQUIRE(channel1.find("<option value='two-button' selected>") < channel1.find("</select>"));
+    REQUIRE(channel1.find("<option value='toggle' selected>") < channel1.find("</select>"));
 }

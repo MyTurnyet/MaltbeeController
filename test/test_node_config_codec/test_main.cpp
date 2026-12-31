@@ -13,11 +13,11 @@ namespace
             .withBroker("10.0.0.2", 1884)
             .withChannelAddress(1, 101)
             .withChannelAddress(3, 103)
-            .withChannelInputMode(3, ChannelInputMode::Toggle);
+            .withChannelInputMode(3, ChannelInputMode::TwoButton);
     }
 }
 
-TEST_CASE("an empty store loads the factory default with broker port 1883")
+TEST_CASE("an empty store loads the factory default with broker port 1883 and every channel as Toggle")
 {
     FakeKeyValueStore store;
     const NodeConfig4 config = NodeConfigCodec<4>().load(store);
@@ -27,7 +27,10 @@ TEST_CASE("an empty store loads the factory default with broker port 1883")
     REQUIRE(config.brokerHost.empty());
     REQUIRE(config.brokerPort == 1883);
     REQUIRE(config.channelTurnoutAddresses[0] == 0);
-    REQUIRE(config.channelInputModes[0] == ChannelInputMode::TwoButton);
+    for (const ChannelInputMode mode : config.channelInputModes)
+    {
+        REQUIRE(mode == ChannelInputMode::Toggle);
+    }
 }
 
 TEST_CASE("save then load round-trips every field, including input modes")
@@ -60,8 +63,8 @@ TEST_CASE("save keeps the existing key names and stores each mode under md<index
     REQUIRE(store.ints["brokerPort"] == 1884);
     REQUIRE(store.ints["ch0"] == 101);
     REQUIRE(store.ints["ch2"] == 103);
-    REQUIRE(store.ints["md0"] == 0);
-    REQUIRE(store.ints["md2"] == 1);
+    REQUIRE(store.ints["md0"] == 1);
+    REQUIRE(store.ints["md2"] == 0);
 }
 
 TEST_CASE("a config stored before input modes existed loads every channel as TwoButton and keeps its addresses")

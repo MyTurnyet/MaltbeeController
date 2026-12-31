@@ -97,10 +97,10 @@ private:
         return session_.apply(CommandLineParser::parse(channel + " mode " + modeWord(form.channelInputModes[index])));
     }
 
-    // Only the two known words reach the parser; blank or unknown is two-button.
+    // Only the two known words reach the parser; blank or unknown is the default mode.
     [[nodiscard]] std::string modeWord(const std::string& submitted) const
     {
-        ChannelInputMode mode = ChannelInputMode::TwoButton;
+        ChannelInputMode mode = kDefaultInputMode;
         parseInputMode(submitted, mode);
         return inputModeName(mode);
     }

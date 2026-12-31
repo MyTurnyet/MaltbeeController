@@ -274,11 +274,12 @@ the panel wiring and one per-channel setting do.
   so no firmware polarity change is needed.
 - **Common-anode LEDs, and illuminated buttons with common-anode LEDs, are not
   supported.** They would need inverted outputs.
-- **Set the channel's input mode to toggle.** Every channel defaults to
-  two-button (throw input sends Thrown, close input sends Closed), so a
-  one-button channel does nothing useful until its mode is changed:
-  - Serial: `turnout <n> mode toggle`, then `save` and `reboot`. `show`
-    prints every channel's mode. `turnout <n> mode two-button` reverts it.
+- **The channel's input mode must be toggle.** That is the default on a board
+  that has never been configured. A board configured with older firmware keeps
+  two-button (throw input sends Thrown, close input sends Closed) until its
+  mode is changed. A channel wired with two buttons needs two-button:
+  - Serial: `turnout <n> mode toggle|two-button`, then `save` and `reboot`.
+    `show` prints every channel's mode.
   - Captive portal: each turnout has a Mode select (two-button/toggle).
   - The mode is read at boot, so a change takes effect after the reboot.
 - **Toggle behaviour (D4):** a press sends the opposite of the last

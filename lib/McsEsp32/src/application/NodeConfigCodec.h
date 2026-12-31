@@ -8,7 +8,8 @@
 // Maps a BasicNodeConfig<N> onto KeyValueStore keys. The key names are what
 // NVS already holds, so never rename them. Input modes (md<index>) were added
 // on 2026-12-16; a store written earlier has no md keys, and those channels
-// load as TwoButton (decision D3).
+// load as TwoButton (decision D3) so a wired throw/close panel keeps working.
+// A store that was never saved loads the default mode, Toggle.
 template <int N>
 class NodeConfigCodec
 {
@@ -47,7 +48,14 @@ private:
     void loadChannel(KeyValueStore& store, const int index, BasicNodeConfig<N>& config) const
     {
         config.channelTurnoutAddresses[index] = store.getInt(addressKey(index), 0);
-        config.channelInputModes[index] = inputModeFromStored(store.getInt(modeKey(index), 0));
+        config.channelInputModes[index] = inputModeFromStored(store.getInt(modeKey(index), missingMode(config)));
+    }
+
+    // Only a validated config is ever saved, so a node id means a saved config.
+    static int missingMode(const BasicNodeConfig<N>& config)
+    {
+        const bool everSaved = config.nodeId != 0;
+        return static_cast<int>(everSaved ? ChannelInputMode::TwoButton : kDefaultInputMode);
     }
 
     bool saveNetwork(KeyValueStore& store, const BasicNodeConfig<N>& config) const

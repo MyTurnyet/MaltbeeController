@@ -10,6 +10,9 @@ enum class ChannelInputMode
     Toggle = 1
 };
 
+// The mode of a channel nobody has configured yet.
+inline constexpr ChannelInputMode kDefaultInputMode = ChannelInputMode::Toggle;
+
 // The word used for a mode in serial commands, `show` and the setup form.
 inline const char* inputModeName(const ChannelInputMode mode)
 {
@@ -30,7 +33,8 @@ inline bool parseInputMode(const std::string& text, ChannelInputMode& mode)
     return false;
 }
 
-// A stored value that is missing (read as 0) or unknown loads as TwoButton.
+// An unknown stored value loads as TwoButton, which keeps both inputs working.
+// NodeConfigCodec decides what a missing value means.
 inline ChannelInputMode inputModeFromStored(const int stored)
 {
     return stored == static_cast<int>(ChannelInputMode::Toggle) ? ChannelInputMode::Toggle

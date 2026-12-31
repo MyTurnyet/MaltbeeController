@@ -118,8 +118,9 @@ private:
 
     static std::string renderModeField(const int channelNumber, const std::string& mode)
     {
-        const std::string selected = mode == inputModeName(ChannelInputMode::Toggle)
-            ? inputModeName(ChannelInputMode::Toggle) : inputModeName(ChannelInputMode::TwoButton);
+        ChannelInputMode selectedMode = kDefaultInputMode;
+        parseInputMode(mode, selectedMode);
+        const std::string selected = inputModeName(selectedMode);
         std::string html = "<label>Turnout " + std::to_string(channelNumber) + " Mode</label>";
         html += "<select name='t" + std::to_string(channelNumber) + "_mode'>";
         html += renderModeOption(inputModeName(ChannelInputMode::TwoButton), selected);

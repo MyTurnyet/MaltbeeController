@@ -23,12 +23,18 @@ struct BasicNodeConfig
     std::string brokerHost;
     int brokerPort = 1883;
     std::array<int, kChannelCount> channelTurnoutAddresses{};
-    // Value-initialized to 0 = ChannelInputMode::TwoButton.
-    std::array<ChannelInputMode, kChannelCount> channelInputModes{};
+    std::array<ChannelInputMode, kChannelCount> channelInputModes = defaultInputModes();
 
     static BasicNodeConfig factoryDefault()
     {
         return BasicNodeConfig{};
+    }
+
+    static std::array<ChannelInputMode, kChannelCount> defaultInputModes()
+    {
+        std::array<ChannelInputMode, kChannelCount> modes{};
+        modes.fill(kDefaultInputMode);
+        return modes;
     }
 
     [[nodiscard]] BasicNodeConfig withNodeId(const int id) const

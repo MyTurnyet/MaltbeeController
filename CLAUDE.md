@@ -1072,14 +1072,15 @@ New code, all in `lib/McsEsp32/src/`:
 - `ports/KeyValueStore.h`, `application/NodeConfigCodec.h` (header-only template: `load(store)`/`save(store, config)` for every `NodeConfig` field), `adapters/PreferencesKeyValueStore.h` (`#ifdef ARDUINO`, wraps ESP32 `Preferences`). `NvsConfigStore` now delegates to the codec, so the NVS key layout is native-tested for the first time. Test double: `test/support/FakeKeyValueStore.h`.
 
 `BasicNodeConfig<N>` gained `std::array<ChannelInputMode, N> channelInputModes`
-(default TwoButton) and `withChannelInputMode(channel, mode)` (1-based; out of
+(default Toggle since 2026-12-28, `kDefaultInputMode`) and `withChannelInputMode(channel, mode)` (1-based; out of
 range returns an unchanged copy). NVS stores it as int key `md<i>` beside the
 existing `ch<i>`; **a config saved before this change has no `md<i>` keys and
-loads every channel as TwoButton** (covered by `test_node_config_codec`).
+loads every channel as TwoButton** so a wired throw/close panel keeps working; a
+never-saved store (no `nodeId`) loads Toggle (both covered by `test_node_config_codec`).
 Commissioning: serial `turnout <n> mode toggle|two-button`, `show` prints
 `turnout N: <address|(unconfigured)> (<mode>)`, and the captive portal has a
 per-channel `t<n>_mode` select (a blank or unknown submitted value saves
-two-button). `src/esp32tile/main.cpp` passes `runningConfig.channelInputModes[i]`
+toggle). `src/esp32tile/main.cpp` passes `runningConfig.channelInputModes[i]`
 to each `TileChannel`, which picks its intent from `ChannelIntents::forMode()`
 at construction, so **a mode change takes effect after `save` + reboot**.
 

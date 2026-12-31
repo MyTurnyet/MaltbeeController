@@ -50,8 +50,9 @@ Two modes:
 - **Toggle**: the throw input is the single button; the close input is ignored.
 
 The mode is stored per channel in `NodeConfig` and set through commissioning (serial and
-captive portal). **Default is TwoButton**, so existing panels, stored configs and builds
-behave exactly as before.
+captive portal). **Default is Toggle** for a board that has never been configured
+(changed from TwoButton on 2026-12-28). A board configured before modes existed still
+loads as TwoButton, so its throw/close panel behaves exactly as before.
 
 ### D4. Toggle semantics
 
@@ -101,7 +102,7 @@ the chip-to-connector routing does.
 - **Firmware:** a per-channel input-mode strategy behind one interface, replacing the
   idea of separate station classes. `NodeConfig`, NVS storage, the serial command set and
   the captive-portal form each gain one per-channel field. Stored configs without the
-  field must load as TwoButton.
+  field must load as TwoButton; a never-configured board loads as Toggle.
 - **Firmware (D7):** `TileChannelMap` can no longer assume one bit number shared by GPA
   inputs and GPB outputs. `Mcp23017Bank` must configure, read and write both ports and
   check both IODIR registers on read-back.
