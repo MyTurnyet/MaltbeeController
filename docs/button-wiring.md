@@ -100,8 +100,13 @@ since a single strip only gives two independent row-groups (A–E / F–J) and a
   software concern, mirroring what `Button` already does on the Mega side,
   just against a matrix-scanned input instead of a single `digitalRead`.
 - Pins intentionally avoided elsewhere on this board: GPIO 1/3 (USB serial),
-  GPIO 6–11 (flash), GPIO 0/2/5/12/15 (boot-strapping) — see "Pins
-  intentionally avoided" in the implementation doc.
+  GPIO 6–11 (flash), GPIO 2/5/12/15 (boot-strapping) — see "Pins
+  intentionally avoided" in the implementation doc. GPIO 0 is also a
+  strapping pin and is never wired, but the firmware does read the board's
+  own onboard BOOT button on it (hold 3 s for wireless setup).
+- This file covers the 12-turnout matrix panel only. The 4-turnout node
+  board uses one direct GPIO per button (34/35/36/39) with no matrix — see
+  `docs/pcb/turnout-node-4ch-pcb-design.md` §3.2 and §4.
 
 ## Repeat per turnout
 

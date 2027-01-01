@@ -44,6 +44,15 @@ described in `internal_documents/MaltBee_Control_System_Architecture_and_Roadmap
 | Input wiring | Discrete pins per button | 3×4 matrix (7 pins for 12 buttons) |
 | LED wiring | Discrete pins per indicator LED | 1 GPIO per red/green pair (12 pins for 24 LEDs) |
 | Feedback | LocoNet feedback (Milestone 10) | Loco2MQTT-confirmed state via MQTT (this doc) — LEDs reflect Loco2MQTT's reported state, not just what was commanded |
+| Buttons per turnout | Two (throw + close) | One (toggle) |
+
+A third target, the **4-turnout ESP32 node board** (`[env:esp32node4]`,
+`src/esp32node4/main.cpp`), shares this panel's firmware design —
+commissioning, Loco2MQTT topics, presence/collision, identify — but uses
+direct-GPIO buttons and two GPIOs per LED pair instead of the matrix and
+shared-pin LEDs described here, plus its own status/activity LEDs. Its
+hardware is documented in `docs/pcb/turnout-node-4ch-pcb-design.md`, not in
+this doc.
 
 **Decision (2026-07-21):** this stays in-repo as a second PlatformIO
 environment, reusing the Arduino-independent domain layer (`Button`,
@@ -154,7 +163,7 @@ the firmware (recover by releasing BOOT and pressing EN again).
 - GPIO 6–11 — connected to flash memory
 - GPIO 2, 5, 12, 15 — boot-strapping pins
 
-**GPIO 4** is used as turnout 12's LED output. It isn't one of the primary
+**GPIO 4** is used as turnout 1's LED output. It isn't one of the primary
 boot-strapping pins, but startup behavior should still be verified on the
 actual ELEGOO board before relying on it.
 
@@ -412,14 +421,17 @@ mirroring the pattern already used for LocoNet on the Mega side
   `poll()` drains one per call, non-blocking.
 - **`PayloadCodec`** (`lib/McsEsp32/src/domain/`) — native-testable,
   encodes/decodes the `CLOSED`/`THROWN` payload words.
-- **12× `TurnoutControl`**, unmodified, one per turnout, each wired to its
-  button pair, LED-pair indicator, and the shared
+- **12× `ToggleTurnoutStation`** (`lib/McsEsp32/src/adapters/`), one per
+  turnout, each owning a `ToggleTurnoutControl` — the single-button
+  counterpart to the Mega's two-button `TurnoutControl`: a press sends the
+  *opposite* of the turnout's last confirmed position — wired to its matrix
+  button, LED-pair indicator, and the shared
   `Loco2MqttTurnoutCommandAdapter`.
 
 ### Data flow
 
-**Command (panel → Loco2MQTT):** button press → `TurnoutControl::update()`
-(unmodified) → `turnoutCommandPort_.send(address, position)` →
+**Command (panel → Loco2MQTT):** button press → `ToggleTurnoutControl::update()`
+→ `turnoutCommandPort_.send(channel, oppositeOfConfirmedPosition)` →
 `Loco2MqttTurnoutCommandAdapter` publishes to `loconet/turnout/<address>/set`.
 `update()` never touches the indicator, so the LED does not change at this
 point.
@@ -432,7 +444,8 @@ turnout's state unconditionally every 30 seconds as its own workaround for
 not honoring the MQTT retained flag. The ESP32 (subscribed to each
 configured turnout's own state topic) queues the message via
 `Loco2MqttFeedbackSource`; each `loop()` the composition root drains the
-queue and calls the matching turnout's `TurnoutControl::applyFeedback(feedback)`
+queue and calls the matching turnout's `ToggleTurnoutControl::applyFeedback(feedback)`
+(via `ToggleTurnoutStation::applyFeedback()`)
 — which is the only place `indicator_.display()` gets called. A repeated
 identical feedback message (from the 30-second re-publish) is a harmless
 no-op here.
@@ -455,12 +468,16 @@ whichever comes first.
 
 ### Broker discovery
 
-Loco2MQTT advertises itself via mDNS as `loco2mqtt.local`. The panel
-resolves this once at boot (`EspMdnsResolver`/`BrokerAddressResolver`,
-`lib/McsEsp32/src/`), falling back to a manually-configured broker
-host/port if mDNS resolution fails. See `CLAUDE.md`'s "Loco2MQTT turnout
-bridge (sub-project #9a)" section for the full contract and known
-limitations (no periodic re-resolution after boot, etc.).
+Loco2MQTT advertises itself via mDNS as `loco2mqtt.local`. `MqttLink`
+re-resolves it on every connect attempt (the initial connect and every
+5-second reconnect retry) through `BrokerAddressResolver`/`EspMdnsResolver`
+(`lib/McsEsp32/src/`), which throttles real mDNS queries to one per 60
+seconds and otherwise returns the last resolved host — or the
+manually-configured broker host if mDNS has never resolved. So a Loco2MQTT
+IP change self-heals within about a minute without a panel power-cycle.
+Known limitation: a single mDNS query is blocking and can stall `loop()`
+for up to ~8 seconds in the worst case. See `CLAUDE.md`'s "Loco2MQTT
+turnout bridge (sub-project #9a)" section for the full contract.
 
 ---
 
@@ -472,7 +489,7 @@ limitations (no periodic re-resolution after boot, etc.).
 4. Debounce button presses.
 5. Detect a new press (not repeated triggers while held).
 6. Map matrix position → turnout identifier.
-7. Toggle / request the appropriate turnout state.
+7. Toggle: request the opposite of the turnout's last confirmed state.
 8. Send the turnout command to Loco2MQTT over MQTT.
 9. Subscribe to Loco2MQTT's turnout state topic(s) and decode incoming feedback.
 10. Store/retrieve the last Loco2MQTT-confirmed turnout state (not the commanded
@@ -484,39 +501,33 @@ limitations (no periodic re-resolution after boot, etc.).
 13. Handle loss and restoration of Wi-Fi / MQTT communication, including
     resubscribing to feedback topics on reconnect.
 
-### Suggested per-turnout config
+### Per-turnout config (as shipped)
+
+`src/esp32/main.cpp` holds only the *hardware* mapping per channel:
 
 ```cpp
-struct TurnoutConfig {
-    int turnoutNumber;
+struct TurnoutPanelConfig {
+    int address;       // channel number 1-12 (not the LocoNet address)
+    const char* name;  // "T1".."T12"
     int matrixRow;
     int matrixColumn;
     int ledGpio;
-    int locoNetAddress;
 };
 
-TurnoutConfig turnouts[] = {
-    {1, 0, 0, 4,  5},
-    {2, 0, 1, 13, 6},
-    {3, 0, 2, 14, 7},
-    {4, 0, 3, 16, 8},
-    {5, 1, 0, 17, 9},
-    {6, 1, 1, 22, 10},
-    {7, 1, 2, 23, 11},
-    {8, 1, 3, 25, 12},
-    {9, 2, 0, 26, 13},
-    {10, 2, 1, 27, 14},
-    {11, 2, 2, 32, 15},
-    {12, 2, 3, 33, 16}
+constexpr TurnoutPanelConfig TURNOUT_CONFIGS[12] = {
+    {1, "T1", 0, 0, 4},    {2, "T2", 0, 1, 13},   {3, "T3", 0, 2, 14},   {4, "T4", 0, 3, 16},
+    {5, "T5", 1, 0, 17},   {6, "T6", 1, 1, 22},   {7, "T7", 1, 2, 23},   {8, "T8", 1, 3, 25},
+    {9, "T9", 2, 0, 26},   {10, "T10", 2, 1, 27}, {11, "T11", 2, 2, 32}, {12, "T12", 2, 3, 33},
 };
 ```
 
-`locoNetAddress` values above are placeholders — must be set to match the
-real layout's LocoNet turnout addresses before deployment. `locoNetAddress`
-is also the value substituted into the MQTT command topic
-(`loconet/turnout/<address>/set`) and state topic
-(`loconet/turnout/<address>/state`) for that turnout — no separate topic
-fields are needed in this struct.
+The LocoNet turnout address is **not** compiled in (the original proposal
+had a placeholder `locoNetAddress` column here). Each channel's address is
+assigned during commissioning (`turnout <n> address <address>`, 1–2048,
+`0` = unconfigured) and stored in `NodeConfig::channelTurnoutAddresses`
+(NVS). `Loco2MqttTurnoutCommandAdapter`/`Loco2MqttFeedbackSource` use it to
+map a channel to its `loconet/turnout/<address>/set` and `.../state`
+topics — no topic fields are needed in the struct.
 
 ### State model
 
@@ -608,12 +619,19 @@ flash on power-up. Mitigate by configuring outputs before anything else:
       `main.cpp` — same pattern the original JMRI-name assignment used,
       just an integer instead of a system-name string.
 - [x] Verify GPIO 4 boot behavior on the actual ELEGOO board — confirmed
-      2026-09-02: turnout 12 wired and working (throws/closes correctly,
-      LEDs correct), and the board has been power-cycled multiple times
-      with no stray flash/glitch on turnout 12's LED pair during boot.
+      2026-09-02: the GPIO 4 LED pair wired and working (throws/closes
+      correctly, LEDs correct), and the board has been power-cycled multiple
+      times with no stray flash/glitch on that LED pair during boot. (The
+      original record called this "turnout 12"; in `TURNOUT_CONFIGS`, GPIO 4
+      is — and always has been — turnout 1's LED output.)
       (This verification predates the #9a migration and was against the
       original JMRI setup — see `docs/HARDWARE_BRINGUP_CHECKLIST.md` for
       the current bring-up status.)
+- [ ] Matrix ghost rejection and a boot-time column self-test — specified
+      as firmware requirements in `docs/pcb/turnout-panel-pcb-design.md`
+      §7.1/§7.2 but **not implemented**: `MatrixScanner` caches every
+      cell's raw reading with no single-key filter, and there is no
+      column self-test.
 - [x] Confirm ESP32 board power behavior before ruling out external 5V/VIN —
       confirmed 2026-09-02: this board runs exclusively off 5V/VIN with no
       USB connected (and none intended for permanent deployment), working

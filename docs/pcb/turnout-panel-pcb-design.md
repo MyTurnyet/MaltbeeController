@@ -317,6 +317,12 @@ purchased separately and is not a PCB component — see BOM.
 
 ## 7. Firmware requirements
 
+**Status (2027-01-01):** 7.1 and 7.2 are **not implemented** in firmware
+yet. `MatrixScanner` (`lib/McsEsp32/src/domain/MatrixScanner.cpp`) caches
+every cell's raw reading with no single-key filter, and `src/esp32/main.cpp`
+runs no column self-test at boot. 7.3 is implemented as described. Until
+7.1 lands, avoid holding two buttons at once on this board.
+
 ### 7.1 Ghost rejection
 
 Ghosting requires three genuine presses to manufacture a fourth. With one

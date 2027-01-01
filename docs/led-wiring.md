@@ -113,3 +113,9 @@ From the GPIO Assignment table in `docs/ESP32_Turnout_Panel_Implementation.md`:
 
 Button matrix wiring (for context, not covered by this LED-focused
 diagram) is in `button-wiring.md`.
+
+This file covers the 12-turnout panel's shared-pin LED pairs only. The
+4-turnout node board gives each red and green LED its own GPIO (so "both
+off" is physically possible, though the firmware still shows the
+unconfirmed state by alternating red/green) — see
+`docs/pcb/turnout-node-4ch-pcb-design.md` §3.1 and §4.

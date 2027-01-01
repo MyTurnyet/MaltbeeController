@@ -376,9 +376,11 @@ Indicative only; final placement is a KiCad decision.
 
 ---
 
-## 7. Firmware impacts (Proposed)
+## 7. Firmware impacts (all done)
 
 Grounded in the repo at the time of writing (`src/esp32/main.cpp`, `lib/McsEsp32/`).
+The firmware for this board is `src/esp32node4/main.cpp` (`pio run -e
+esp32node4`); its pin map matches §4 exactly.
 **Status as of sub-project #10 (2026-10-25):** items 1 (sub-project #1), 2
 (sub-project #4), 3 (sub-projects #2 and #4 together), 4 (boot/setup half
 in sub-project #5, identify half in sub-project #9), 5 (sub-project #10),
@@ -496,7 +498,7 @@ for the panel end, a switch, a red LED and a green LED.
 - [ ] **RJ45 part:** pick the jack, confirm it has no magnetics, confirm footprint and housing width, and confirm four fit in the 80 mm width.
 - [ ] **RJ12 LocoNet plug in an RJ45 jack:** try it with parts in hand to see what the contacts hit (pins 2–7), then decide on labelling or keying.
 - [ ] **TVS and fuse datasheets:** confirm P6KE6.8A standoff and clamping against the actual rail, and the PTC's hold/trip current.
-- [ ] **Audit firmware** for `Wire.begin()`, `SPI.begin()` and `Serial2.begin()` calls without explicit pins (§4.2).
+- [ ] **Audit firmware** for `Wire.begin()`, `SPI.begin()` and `Serial2.begin()` calls without explicit pins (§4.2). *Partial (2027-01-01): `lib/` and `src/` contain no such calls; third-party dependencies (PubSubClient, the ESP32 Arduino core's WiFi/WebServer/DNSServer/ESPmDNS) have not been audited.*
 - [x] **Firmware work** (§7) **item 1** — per-variant channel count, done in sub-project #1 (2026-10-21).
 - [x] **Firmware work** (§7) **item 6** — composite setup trigger (GPIO 0 or GPIO 16, 3 s hold-then-release), done in sub-project #3 (2026-10-21).
 - [x] **Firmware work** (§7) **item 2** — four direct-GPIO `ArduinoDigitalInput` buttons on GPIO 34/35/36/39, wired into per-channel `ToggleTurnoutStation`s, done in sub-project #4 (2026-10-22).
