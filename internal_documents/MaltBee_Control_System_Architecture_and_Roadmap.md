@@ -13,7 +13,9 @@ The merge used MaltbeeController as the base and incrementally ported domain cla
 from MaltBee-Control-System. All code now uses Catch2 for testing and targets the
 Arduino Mega 2560 via PlatformIO.
 
-**Current Status:** Milestones 1-8 complete. Milestones 9 (LocoNet Output), 10 (LocoNet Feedback), and 11 (Multiple Turnouts) are complete on the programming side — send/receive translation adapters and a config-driven 4-station composition root implemented and (where native-testable) tested, firmware builds for the Mega 2560. Electrical LocoNet interface verification and on-hardware DR5000/DR4018 confirmation across all 4 stations still outstanding.
+**Current Status (2027-01-01):** Milestones 1-13 are complete on the programming side (the Mega firmware builds, and everything native-testable is tested). Physical wiring and on-hardware DR5000/DR4018 verification for Milestones 8-13 are still outstanding — see `docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 1. Milestone 14 (Production Hardening) has not been started.
+
+**How to read this document:** it is the Mega panel's *original* plan. Sections 1-9 and 11-15 describe the design as first proposed; where the code went a different way (e.g. Catch2 instead of Unity, a three-library `lib/` layout instead of §4's `include/`/`src/` tree, `src/mega/main.cpp` instead of `src/main.cpp`, no `Logger`/`Panel`/`Signal` classes yet), `CLAUDE.md` is authoritative. The project has since grown two ESP32 targets (a 12-turnout panel and a 4-turnout node board) that this plan doesn't cover — see `README.md` and `CLAUDE.md`.
 
 ---
 
@@ -854,8 +856,17 @@ pio device monitor
 ### ✅ Milestone 10: Add LocoNet Feedback
 **Status:** COMPLETE (programming portion). `LocoNetFeedbackDecoder`, the `LocoNetFeedbackSource` port, and `MrrwaLocoNetFeedbackSource` implemented and wired into `main.cpp`; firmware builds for the Mega 2560. On-hardware confirmation that a DR4018 state change updates the panel LED remains, blocked on the same electrical bring-up as Milestone 9.
 
-### → Milestone 11: Add Multiple Turnouts
+### ✅ Milestone 11: Add Multiple Turnouts
 **Status:** COMPLETE (programming portion). `TurnoutConfig` + `TurnoutStation` (`adapters/TurnoutStation.h/.cpp`) replace the single hand-declared turnout with a 4-entry config table; `main.cpp` builds and drives `stations[4]` via range-`for` loops. On-hardware verification of all 4 stations remains, blocked on the same electrical bring-up as Milestones 9-10.
+
+### ✅ Milestone 12: Add Routes
+**Status:** COMPLETE (programming portion). `RouteExecutionService` plus 2 route buttons (GPIO 30/31) and 2 placeholder routes in `src/mega/main.cpp`. Route status indication deferred. See the full Milestone 12 section below.
+
+### ✅ Milestone 13: Add Persistent Configuration
+**Status:** COMPLETE (programming portion). `MegaConfig`, the `ConfigurationRepository` port with in-memory and EEPROM implementations, and `MegaCommissioningSession` for serial `show`/`address`/`name`/`save`. See the full Milestone 13 section below.
+
+### Milestone 14: Production Hardening
+**Status:** NOT STARTED.
 
 ## Milestone 6: TDD Turnout Indicators
 
@@ -1231,64 +1242,67 @@ A task is complete when:
 
 ## 14. Initial Backlog
 
-Use this as the first working backlog.
+This was the first working backlog. Status as of 2027-01-01 (Mega panel
+only; "firmware done" means the code is written and builds, with
+on-hardware verification still outstanding — see
+`docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 1).
 
 ### Project Setup
 
-- [ ] Create Git repository
-- [ ] Add `.gitignore`
-- [ ] Add `README.md`
-- [ ] Add native PlatformIO environment
-- [ ] Add Unity test framework
-- [ ] Create architecture directories
-- [ ] Add one passing native test
+- [x] Create Git repository
+- [x] Add `.gitignore`
+- [x] Add `README.md`
+- [x] Add native PlatformIO environment
+- [x] Add a test framework — Catch2 via a custom PlatformIO runner, not Unity
+- [x] Create architecture directories — as three libraries (`lib/McsCore`, `lib/McsLoconet`, `lib/McsEsp32`), see `CLAUDE.md`
+- [x] Add one passing native test
 - [ ] Add continuous integration later
 
 ### Ports and Adapters
 
-- [ ] Create `DigitalInput`
-- [ ] Create `DigitalOutput`
-- [ ] Create `Clock`
-- [ ] Create `Logger`
-- [ ] Create `TurnoutCommandPort`
-- [ ] Create Arduino digital input adapter
-- [ ] Create Arduino digital output adapter
-- [ ] Create Arduino clock adapter
-- [ ] Create fake implementations for tests
+- [x] Create `DigitalInput`
+- [x] Create `DigitalOutput`
+- [x] Create `Clock`
+- [ ] Create `Logger` — not built; responses go straight to `Serial`
+- [x] Create `TurnoutCommandPort`
+- [x] Create Arduino digital input adapter
+- [x] Create Arduino digital output adapter
+- [x] Create Arduino clock adapter
+- [x] Create fake implementations for tests (`test/support/`)
 
 ### Domain
 
-- [ ] TDD `Indicator`
-- [ ] TDD `Button`
-- [ ] TDD `Turnout`
-- [ ] TDD `TurnoutIndicator`
-- [ ] TDD `Route`
+- [x] TDD `Indicator`
+- [x] TDD `Button`
+- [x] TDD `Turnout`
+- [x] TDD `TurnoutIndicator`
+- [x] TDD `Route`
 - [ ] Add `Signal` later
 
 ### Application
 
-- [ ] TDD `TurnoutControl`
-- [ ] TDD `RouteExecutionService`
-- [ ] Add feedback routing
+- [x] TDD `TurnoutControl`
+- [x] TDD `RouteExecutionService`
+- [x] Add feedback routing — `main.cpp` broadcasts each decoded feedback to every `TurnoutStation`, each self-filtering by address
 - [ ] Add `Panel`
 - [ ] Add layout-state coordination later
 
 ### Hardware Integration
 
-- [ ] Integrate one physical button
-- [ ] Integrate one physical LED
-- [ ] Integrate two-button turnout panel
+- [ ] Integrate one physical button — firmware done
+- [ ] Integrate one physical LED — firmware done
+- [ ] Integrate two-button turnout panel — firmware done
 - [ ] Select LocoNet interface circuit or module
-- [ ] Install MRRWA LocoNet library
-- [ ] Send first turnout command
-- [ ] Receive first turnout feedback message
-- [ ] Synchronize LEDs with external commands
+- [x] Install MRRWA LocoNet library (`mrrwa/LocoNet#1.1.13`)
+- [ ] Send first turnout command — firmware done
+- [ ] Receive first turnout feedback message — firmware done
+- [ ] Synchronize LEDs with external commands — firmware done
 
 ### Expansion
 
-- [ ] Support multiple turnouts
-- [ ] Support route buttons
-- [ ] Add EEPROM configuration
+- [x] Support multiple turnouts (4 stations, Milestone 11)
+- [x] Support route buttons (Milestone 12)
+- [x] Add EEPROM configuration (Milestone 13)
 - [ ] Add startup self-test
 - [ ] Add panel health LED
 - [ ] Design permanent terminal-block wiring
@@ -1298,17 +1312,10 @@ Use this as the first working backlog.
 
 ## 15. Immediate Next Task
 
-The next task should be:
+*Done.* The original first task — "Add a native PlatformIO test environment
+and create the first test-driven `Indicator` class. Do not begin with
+LocoNet." — was followed, and Milestones 1-13 were built on that foundation.
 
-> Add a native PlatformIO test environment and create the first test-driven `Indicator` class.
-
-Do not begin with LocoNet.
-
-First prove that:
-
-- the project can run native tests,
-- the core code does not depend on Arduino,
-- test doubles can replace physical inputs and outputs,
-- the same production classes can later be wired to the Mega.
-
-That foundation will make every later feature easier to add, test, and maintain.
+With the programming roadmap complete through Milestone 13, the open work
+for the Mega panel is the physical bring-up in
+`docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 1, then (optionally) Milestone 14.

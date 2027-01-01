@@ -1,5 +1,26 @@
 # Refactoring Recommendations: Preparing for Multiple Hardware Environments
 
+> **Status (2027-01-01): historical — every item below is resolved.** This
+> was a pre-ESP32 review written 2026-07-21, when there was one `src/main.cpp`.
+> What happened to each finding:
+>
+> - **1.1** (pull-up/polarity split) — done as recommended.
+> - **2.1** (multi-station wiring) — option (b) on both platforms: the Mega
+>   uses `TurnoutStation`; the ESP32 boards did *not* reuse it, and use
+>   `ToggleTurnoutStation` (ports only, single toggle button) plus
+>   `LedPairStation`/`IndependentLedPairStation` for the GPIO-owning LED side.
+> - **3.1** (crowded `adapters/` folder) — solved by splitting code into three
+>   PlatformIO libraries by target (`lib/McsCore`, `lib/McsLoconet`,
+>   `lib/McsEsp32`), not by subfolders.
+> - **3.2** (one GPIO, two indicators) — solved by `LedPairDriver` plus two
+>   `LedPairOutput`s sharing it, as anticipated.
+> - `src/main.cpp` is now three composition roots: `src/mega/main.cpp`,
+>   `src/esp32/main.cpp`, `src/esp32node4/main.cpp`.
+>
+> The text below is unchanged from the original review, including its
+> references to `src/main.cpp`, JMRI, and open questions that have since
+> been answered. See `CLAUDE.md` for the current architecture.
+
 ## Context
 
 We're about to add a second PlatformIO environment (`esp32dev`, see
