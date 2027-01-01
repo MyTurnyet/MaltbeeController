@@ -1,66 +1,51 @@
 # MaltBee Control System (MCS)
 
-An embedded railroad control system for model railroad panels. Three hardware targets exist:
-the original Arduino Mega 2560, talking directly to a Digitrax LocoNet layout; a 12-turnout
-ESP32 panel that talks to Loco2MQTT — a companion device that bridges the layout's LocoNet
-bus to MQTT via its own on-device broker; and a newer 4-turnout ESP32 "node" board, a smaller
-per-cluster alternative to the 12-turnout panel — fully wired in firmware as of sub-project #10
-(2026-10-25): turnout stations, LEDs, buttons, wireless commissioning, real WiFi/MQTT/Loco2MQTT
-send-and-receive, presence/collision detection, MQTT-triggered identify-blink, and status/activity
-LEDs are all in place, with the only remaining work being
-physical hardware bring-up (no hardware board exists yet; see
-`docs/pcb/turnout-node-4ch-pcb-design.md` for the hardware spec). Current development is
-focused on the node board; see `docs/superpowers/specs/` and `docs/superpowers/plans/` for
-the full design history of every shipped sub-project.
+An embedded railroad control system for model railroad panels. Three hardware targets exist,
+all programming-complete, all awaiting (or partway through) physical hardware bring-up:
+
+| Target | PlatformIO env | Talks to | Turnouts |
+|---|---|---|---|
+| Arduino Mega 2560 panel | `megaatmega2560` | Digitrax LocoNet directly (DR5000/DR4018) | 4 stations (throw + close buttons each) + 2 route buttons |
+| ESP32 panel | `esp32dev` | [Loco2MQTT](docs/loco2mqtt-connection-guide.md) over WiFi/MQTT | 12 (3×4 button matrix, one toggle button each) |
+| ESP32 node board | `esp32node4` | Loco2MQTT over WiFi/MQTT | 4 (direct-GPIO toggle buttons) |
+
+Loco2MQTT is a companion ESP32 device that bridges the layout's LocoNet bus to MQTT via its
+own on-device broker, so the ESP32 targets need no JMRI or computer in the loop.
 
 Built with professional software engineering practices: Test-Driven Development, Hexagonal
 Architecture, and Dependency Inversion. The core control logic is testable on a desktop
 computer, independent of any specific hardware target — that's also what lets the same
-`lib/McsCore` domain/application code be shared across both the Mega and ESP32 environments.
+`lib/McsCore` domain/application code be shared across the Mega and ESP32 environments.
 
 ## Current Status
 
-**Mega 2560 panel:** Milestones 1-13 are complete on the programming side (native test
-harness, I/O ports, domain layer, hardware integration, LocoNet output, LocoNet feedback,
-multiple turnouts, routes, persistent configuration) — the last item on this panel's
-original roadmap. Physical wiring and on-hardware verification (button-to-LED and
-LocoNet send/receive against a real DR5000/DR4018, across all 4 stations, plus the 2
-route buttons and serial commissioning) are still outstanding — see `CLAUDE.md`'s
-"Milestone 8 hardware" section, its "Milestone 12: Routes (Mega panel)" section, and its
-"Milestone 13: Persistent configuration (Mega panel)" section. Persistent configuration
-(Milestone 13) is done in firmware; only its own hardware bring-up pass remains.
+**Mega 2560 panel:** Milestones 1-13 of its roadmap are complete on the programming side —
+native test harness, I/O ports, domain layer, hardware integration, LocoNet send and
+feedback, 4 turnout stations, routes (2 route buttons, placeholder route data), and
+persistent configuration (station addresses/names set over 115200-baud serial and saved to
+EEPROM). Nothing has been verified on real hardware yet — see
+`docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 1.
 
-**ESP32 panel:** shipped and in active development. 12-turnout button-matrix panels talk
-directly to Loco2MQTT — see `CLAUDE.md`'s "Loco2MQTT turnout bridge" section for the full
-contract. Also shipped: wireless commissioning via a captive-portal web form, bench-serial
-commissioning, multi-panel presence/collision detection (a 30-second MQTT heartbeat), and
-MQTT-triggered identify-blink for locating a specific physical panel. Two real boards have
-been built and commissioned, though that hardware verification predates the migration to
-Loco2MQTT and needs re-running against it — see `docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 2
-for current status.
+**ESP32 panel:** 12 turnouts per board, with bench-serial and captive-portal (wireless)
+commissioning, mDNS discovery of the Loco2MQTT broker, multi-panel presence/`nodeId`
+collision detection (30-second MQTT heartbeat), and MQTT-triggered identify-blink for finding
+a specific physical panel. Two real boards were built and commissioned, but against the
+earlier JMRI-over-MQTT design; that verification needs re-running against Loco2MQTT — see
+`docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 2. Two firmware requirements in the PCB design
+(matrix ghost rejection and a boot-time column self-test, `docs/pcb/turnout-panel-pcb-design.md`
+§7) are not implemented yet.
 
-**ESP32 node board (new):** started as sub-project #1's minimal placeholder — see
-`CLAUDE.md`'s "4-channel node board: channel-count templating" section — but sub-projects
-#2 through #10 (2026-10-21 through 2026-10-25) have since fully wired it up, and it is **no
-longer a placeholder in any sense**: the 12-channel panel's commissioning classes were
-templated on channel count (sub-project #1) so the `[env:esp32node4]` environment/
-`src/esp32node4/main.cpp` composition root could share the same logic; turnout stations,
-independent-GPIO LED pairs, and direct-GPIO buttons are wired (sub-projects #2 and #4); a
-composite BOOT/SETUP-button gesture makes wireless (captive-portal) commissioning genuinely
-reachable at runtime rather than merely wired-but-dormant (sub-project #3); boot-mode LED
-feedback is wired (sub-project #5); real WiFi/MQTT/Loco2MQTT send-and-receive wiring is in
-place, so a button press genuinely publishes a command and a real state-topic echo updates
-the turnout and its LED (sub-projects #6 and #7); multi-board presence/collision detection
-is wired (sub-project #8); MQTT-triggered identify-blink is wired (sub-project #9); and a
-network status LED plus an activity LED are wired (sub-project #10), closing the PCB doc's
-§7 firmware checklist entirely. The 4-channel commissioning web form (`WebFormCommissioningAdapter4`/
-`CaptivePortalServer4`, wired and tested since sub-project #1) needs no further work either.
-What remains is physical hardware bring-up — no hardware exists for this board yet (see
-`docs/pcb/turnout-node-4ch-pcb-design.md` §11 for open items).
+**ESP32 node board:** a smaller, per-cluster alternative to the 12-turnout panel. Its
+firmware (`src/esp32node4/main.cpp`) has everything the panel has, adapted to four
+direct-GPIO buttons and independent red/green LED GPIOs, plus its own network status and
+activity LEDs and a dedicated SETUP button. No board has been built yet; the hardware is at
+the PCB-design stage — see `docs/pcb/turnout-node-4ch-pcb-design.md` (§11 for open items)
+and `docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 3.
 
-See `internal_documents/MaltBee_Control_System_Architecture_and_Roadmap.md` for the Mega
-panel's original complete development plan, and `CLAUDE.md` for the authoritative,
-currently-maintained architecture description of all three targets.
+`CLAUDE.md` is the authoritative, currently-maintained architecture description of all
+three targets. `internal_documents/MaltBee_Control_System_Architecture_and_Roadmap.md` is
+the Mega panel's original development plan, and `docs/superpowers/specs/` and
+`docs/superpowers/plans/` hold the design history of each shipped sub-project.
 
 ## Requirements
 
@@ -97,21 +82,30 @@ pio run -e esp32node4
 pio device monitor
 ```
 
+On Windows, run `pio test -e native` from Git Bash rather than PowerShell — PowerShell has
+produced false `ERRORED` results here (a MinGW runtime DLL/PATH mismatch, not a real failure).
+
 ## Architecture
 
 This project uses **Hexagonal Architecture** (Ports & Adapters):
 
 - **Domain Layer:** Pure C++ business logic (Turnout, Button, Route, etc.)
 - **Ports:** Interfaces defining what the domain needs (DigitalInput, Clock, etc.)
-- **Adapters:** Hardware implementations (ArduinoDigitalInput, MrrwaLocoNetAdapter, etc.)
+- **Adapters:** Hardware implementations (ArduinoDigitalInput, MrrwaLocoNetTurnoutAdapter, MqttLink, etc.)
 - **Application Layer:** Use cases and coordination (TurnoutControl, RouteExecutionService)
+
+Code is split into three PlatformIO libraries by target: `lib/McsCore` (portable, used by all
+environments), `lib/McsLoconet` (Mega/LocoNet), and `lib/McsEsp32` (both ESP32 boards). Each
+environment's `lib_deps`/`lib_ignore` in `platformio.ini` decides what it compiles. The three
+composition roots are `src/mega/main.cpp`, `src/esp32/main.cpp` and `src/esp32node4/main.cpp`.
 
 The Arduino is treated as an implementation detail behind the domain layer, not the center
 of the design. Domain and application layers compile and run natively (no Arduino required)
-for fast test feedback. This is also what made the ESP32 environment additive rather than a
-rewrite: it reuses `lib/McsCore`'s domain and application layers unchanged and only needed
-new adapters (button-matrix input, shared-GPIO LED pairs, Wi-Fi/MQTT transport) behind the
-existing ports — see `CLAUDE.md` for the full current source layout.
+for fast test feedback. This is also what made the ESP32 environments additive rather than a
+rewrite: they reuse `lib/McsCore`'s domain classes and ports unchanged, adding their own
+ESP32-side domain/application classes (toggle control, commissioning, presence, LED drivers)
+and adapters (button matrix, LED pairs, Wi-Fi/MQTT, NVS, captive portal) in `lib/McsEsp32` —
+see `CLAUDE.md` for the full current source layout.
 
 ## Project History
 
@@ -131,19 +125,12 @@ See `internal_documents/archive/original-overview.md` for historical context.
 
 ## Next Steps
 
-- **Mega 2560 panel:** verify the electrical LocoNet interface and confirm DR5000/DR4018
-  behavior on hardware across all 4 stations, both send and feedback (finish Milestone 8's
-  hardware pass), plus the 2 route buttons (Milestone 12) and serial commissioning
-  (Milestone 13, done in firmware — see `CLAUDE.md`'s Milestone 13 section). This was the
-  last item on the Mega panel's original roadmap; only physical hardware bring-up remains.
-- **ESP32 panel:** re-verify hardware bring-up against the current Loco2MQTT-based
-  procedure — see `docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 2 for outstanding items.
-- **ESP32 node board:** sub-projects #2 through #10 (independent-output turnout indicator,
-  direct-GPIO buttons, composite setup trigger, turnout-station wiring, boot-mode LED
-  feedback, Loco2MQTT channel-count templating, real WiFi/MQTT/Loco2MQTT wiring,
-  presence/collision detection, the identify-overlay, and status/activity LEDs) have all
-  landed — see `CLAUDE.md`'s per-sub-project sections for each. The 4-channel commissioning
-  web form has needed no further work since sub-project #1 (an earlier "remains its own
-  future sub-project" note here was stale — the form was already wired and tested). What
-  remains is physical hardware bring-up once a board exists (see
-  `docs/pcb/turnout-node-4ch-pcb-design.md` §11).
+- **Mega 2560 panel:** physical bring-up — wire the LocoNet interface and the 4 stations,
+  then confirm DR5000/DR4018 send and feedback, the 2 route buttons, and serial
+  commissioning (`docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 1). Replace the 2 placeholder
+  routes with real layout data. Milestone 14 (production hardening) is optional future work.
+- **ESP32 panel:** re-verify hardware bring-up against Loco2MQTT, including the
+  never-exercised presence/collision and identify-blink checks (Part 2). Implement matrix
+  ghost rejection and the column self-test before relying on the PCB build.
+- **ESP32 node board:** build a board (see the PCB doc's §11 open items), then bring it up
+  (Part 3).
