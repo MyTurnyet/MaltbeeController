@@ -1,11 +1,12 @@
 # Hardware Bring-Up Checklist
 
-Both firmware targets (Mega 2560 / LocoNet panel, ESP32 / MQTT panel) are
-programming-complete and merged to `main`, verified via `pio test -e
-native` and both hardware build environments. Nothing below requires
-writing or changing code — it's the physical verification pass that's
-been deferred since each milestone/sub-project was built. Work through
-whichever panel you have hardware for; the two are independent.
+All three firmware targets (Mega 2560 / LocoNet panel, 12-turnout ESP32 /
+MQTT panel, 4-turnout ESP32 node board) are programming-complete and merged
+to `main`, verified via `pio test -e native` and the three hardware build
+environments. Nothing below requires writing or changing code — it's the
+physical verification pass that's been deferred since each
+milestone/sub-project was built. Work through whichever panel you have
+hardware for; they are independent.
 
 This doc doesn't repeat pin tables that already live elsewhere — it
 points to them and tells you what to *do* with them, in what order, and
@@ -31,7 +32,7 @@ exact pin table (`STATION_CONFIGS[0..3]`).
   enough to see it switch, if you don't have a motor wired yet).
 - The Mega 2560 connected via USB, LocoNet interface wired to the bus.
   **This project has not yet nailed down the exact LocoNet physical
-  interface pin** — `LocoNet.init()` in `src/mega/main.cpp:47` is called
+  interface pin** — `LocoNet.init()` in `src/mega/main.cpp`'s `setup()` is called
   with no argument, so it uses the MRRWA LocoNet library's own default
   pin/timer configuration for the Mega 2560. Check the [MRRWA LocoNet
   library's own documentation](https://github.com/mrrwa/LocoNet) for
@@ -46,19 +47,12 @@ pio run -e megaatmega2560 --target upload
 pio device monitor
 ```
 
-At 115200 baud, expect no crash/reboot loop. This firmware currently has
-no serial startup banner (unlike the ESP32 side) — silence after upload
-is the expected "it's running" signal. If you want a heartbeat while
-debugging, temporarily add one; don't leave debug prints in committed code.
-
-**Update (Milestone 13):** the "silence is expected" claim above is now
-only half true. The Mega still prints no startup banner, but as of
-Milestone 13 it calls `Serial.begin(115200)` and genuinely reads/responds
-to typed commands (`show`/`address`/`name`/`save`) — see 1.6 below. A
-terminal that stays silent after upload is still normal; a terminal that
-stays silent after you *type* `show` and press enter is not — that
-indicates a real problem, not the expected "it's running" signal this
-note originally described.
+At 115200 baud, expect no crash/reboot loop. This firmware prints no
+serial startup banner (unlike the ESP32 side), so silence after upload is
+normal. It does read and answer typed commands (`show`/`address`/`name`/
+`save`, see 1.6) — type `show` and press enter as the "it's running"
+check; silence *after that* indicates a real problem. Don't leave debug
+prints in committed code.
 
 ### 1.3 Per-station wiring and verification (4 stations)
 
@@ -71,23 +65,28 @@ station).
 For each station, in order:
 
 1. **Wire the buttons and LEDs only** (skip LocoNet for this first pass).
-   With `NullTurnoutCommandPort` no longer wired in (real LocoNet has
-   replaced it as of Milestone 9), a button press will still attempt a
-   real LocoNet send — that's fine, it just won't do anything useful yet
-   without the bus connected. Confirm:
-   - Pressing the throw button lights the thrown LED, close lights closed.
-   - Only one LED is ever lit at a time.
+   Confirm both LEDs are off after boot (`TurnoutIndicator::clear()`) and
+   the board doesn't reset when you press a button. **Don't expect a
+   button press to light an LED yet:** `TurnoutControl::update()` only
+   sends a LocoNet command; the LED changes only in `applyFeedback()`,
+   when a matching switch report (`OPC_SW_REP`, decoded by
+   `LocoNetFeedbackDecoder`) comes back off the bus. Without the bus
+   connected, the LEDs stay off whatever you press.
 2. **Connect the LocoNet interface** (per 1.1 above) and confirm on the
    DR5000's own display/software that the Mega is present on the bus
    (LocoNet is a shared bus — the DR5000 doesn't need to "see" a specific
    node the way an addressed device would, but a monitoring tool like
    LocoBuffer/JMRI's LocoNet monitor can show traffic).
-3. **Confirm the send path:** press a button, watch for a `requestSwitch`
+3. **Confirm the send path, then the LED:** press a button, watch for a `requestSwitch`
    LocoNet packet (via a LocoNet monitor, or watch the DR4018's own
    output LEDs if it's configured for that station's address). The pulse
    is timed by `PulsingLocoNetTransport` (`LOCONET_PULSE_DURATION_MS =
    250` in `src/mega/main.cpp` — an untuned placeholder; if the DR4018
-   doesn't reliably latch, this is the first thing to adjust).
+   doesn't reliably latch, this is the first thing to adjust). Once the
+   DR4018 reports the new state on the bus, the matching LED should light
+   and the other go dark — this is the first point at which button →
+   LED can be confirmed. If the command fires but no LED changes, check
+   that the DR4018 is configured to send switch reports.
 4. **Confirm the feedback path:** operate that same turnout from a
    *different* controller (JMRI, a throttle, or directly toggling the
    DR4018) and confirm the panel's LED updates to match — this proves
@@ -188,7 +187,8 @@ current Loco2MQTT-based procedure, not what was actually exercised on
 this date): two real ESP32 boards were built and commissioned against a
 live MQTT broker/JMRI. Confirmed working: 2.1 (broker running, real JMRI
 names assigned), 2.2 (flash/boot/commissioning), 2.3 (button → LED → JMRI
-turnout control, including turnout 12/GPIO4 — wired, working, and
+turnout control, including the GPIO 4 LED pair (turnout 1 in
+`TURNOUT_CONFIGS`; recorded at the time as "turnout 12") — wired, working, and
 power-cycled multiple times with no boot-time LED glitch), and 2.4 (the
 BOOT-button wireless setup gesture, including joining the now-open setup
 AP and submitting the form). One board also ran entirely off 5V/VIN with
@@ -239,7 +239,7 @@ your broker (e.g. `mosquitto_sub -t 'panel/#' -v` shows `panel/5/status`
 go `online` — not retained as of sub-project #9b, so if you subscribe right after boot you may briefly see nothing until the next 30s heartbeat).
 
 **If commissioning behaves unexpectedly:** the exact command syntax and
-every response string are in `lib/McsEsp32/src/application/CommissioningSession.cpp`
+every response string are in `lib/McsEsp32/src/application/CommissioningSession.h`
 and covered by `test/test_commissioning_session/` — check there before
 assuming the hardware is at fault.
 
@@ -340,6 +340,37 @@ restarting a second, independent one.
 
 ---
 
+## Part 3: ESP32 4-Turnout Node Board
+
+**No hardware exists yet** — the PCB is still at the design stage (see
+`docs/pcb/turnout-node-4ch-pcb-design.md`, §11 for open verification
+items). The firmware (`pio run -e esp32node4`, `src/esp32node4/main.cpp`)
+is complete, and its behaviour is the panel's (Part 2) except where the
+hardware differs, so Part 2's procedure applies with these changes:
+
+- **Buttons and LEDs:** four direct-GPIO buttons and two GPIOs per LED
+  pair — pin map in the PCB doc §4 (also in `CLAUDE.md`'s "Turnout station
+  wiring (sub-project #4)" section). There is no matrix.
+- **Setup gesture:** hold **either** the kit's BOOT button (GPIO 0) or the
+  board's SETUP button (GPIO 16) for 3 seconds, then release. The setup AP
+  name and form are the same as the panel's, with 4 channel fields.
+- **Status LEDs** (no panel equivalent): the network LED (GPIO 18) is off
+  with no WiFi, slow-blinks with WiFi but no broker, is solid when both
+  are connected, and fast-blinks during a `nodeId` collision. The activity
+  LED (GPIO 17) flashes for 150 ms on every button command *attempted*
+  and every feedback message received — not proof the broker got the
+  message. Both LEDs stay off in wireless setup mode.
+- **Collisions are cross-family:** the node board uses the same
+  `panel/<nodeId>/...` presence and identify topics as the panel, so a
+  node board and a panel commissioned with the same `nodeId` will detect
+  each other as a collision.
+- **Serial lines say "node" instead of "panel":** `"MaltBee node ready
+  (configured)."` / `"MaltBee node needs commissioning. Type 'show'."`,
+  and `"NodeId collision detected: this node is <mac>, ..."`. Commissioning
+  takes `turnout <1-4> address <n>`.
+
+---
+
 ## Cross-cutting notes
 
 - **Serial monitor, not print debugging, is the primary diagnostic tool
@@ -351,12 +382,6 @@ restarting a second, independent one.
   a step genuinely can't be made to work as described, that's a real bug
   or a real design gap — not something to work around by editing the
   firmware to match what actually happened. Bring it back.
-- Flash headroom on the ESP32 build (both `esp32dev` and `esp32node4`)
-  is currently at 83.8% — routes (Milestone 12) are done on the programming
-  side as of this same commit (see "1.5 Route buttons (Milestone 12)"
-  above). **Update (Milestone 13):** persistent configuration has since
-  landed too (see "1.6 Persistent configuration (Milestone 13)" above) —
-  it was the last milestone on the Mega side's original roadmap, so no
-  programming milestone remains ahead of it there; it's still worth
-  keeping an eye on this ESP32 flash-headroom number if that side grows
-  further.
+- Flash use on both ESP32 builds (`esp32dev` and `esp32node4`) is 83.8%
+  (measured 2027-01-01); the Mega build uses 26.6% RAM / 5.0% flash. Keep
+  an eye on the ESP32 number if that firmware grows further.
