@@ -1,5 +1,12 @@
 # How this project connects to Loco2MQTT (reference for a new device)
 
+> **Where the code lives (as of 2027-01-01):** the MQTT/WiFi/mDNS plumbing in §1-§2 and
+> the `nodeId` collision latch in §5 are no longer in this repo — they live in the shared
+> [`mcs-net`](https://github.com/MyTurnyet/mcs-net) library (pinned at `v0.5.0` in
+> `platformio.ini`), with the `Clock` port in [`mcs-core`](https://github.com/MyTurnyet/mcs-core).
+> A new device should depend on those libraries rather than copying the files. The `// path`
+> labels below say which library each excerpt comes from.
+
 ## The big picture
 
 Loco2MQTT is a companion ESP32 device that bridges LocoNet ↔ MQTT and runs its own on-device MQTT broker. Every panel/node in this project is an MQTT **client** of that broker. There is no JMRI, no computer — just WiFi + MQTT between the panel and Loco2MQTT.
@@ -12,7 +19,7 @@ loconet/turnout/<address>/state   <- feedback you subscribe to (CLOSED | THROWN)
 ```
 
 ```cpp
-// domain/TopicScheme.h
+// lib/McsEsp32/src/domain/TopicScheme.h
 class TopicScheme {
 public:
     static std::string topicFor(int address) {
@@ -23,7 +30,7 @@ public:
     }
 };
 
-// domain/PayloadCodec.h
+// lib/McsEsp32/src/domain/PayloadCodec.h
 class PayloadCodec {
 public:
     static std::string encode(TurnoutPosition position) {
@@ -44,7 +51,7 @@ That's the entire wire contract. Everything else below is plumbing to get a reli
 Loco2MQTT advertises itself as `loco2mqtt.local`. Don't hard-code its IP — resolve it, with a fallback to a manually-configured host for networks where mDNS doesn't work:
 
 ```cpp
-// ports/MdnsResolver.h — the abstraction
+// mcs-net: ports/MdnsResolver.h — the abstraction
 class MdnsResolver {
 public:
     virtual ~MdnsResolver() = default;
@@ -54,7 +61,7 @@ public:
 ```
 
 ```cpp
-// adapters/EspMdnsResolver.cpp — the real ESP32 implementation
+// mcs-net: adapters/EspMdnsResolver.cpp — the real ESP32 implementation
 std::optional<std::string> EspMdnsResolver::resolveHost(const std::string& hostname) {
     const unsigned long waitStart = millis();
     while (WiFi.status() != WL_CONNECTED) {
@@ -74,7 +81,7 @@ std::optional<std::string> EspMdnsResolver::resolveHost(const std::string& hostn
 **Important gotcha:** `resolveHost()` blocks (it `delay()`s waiting on WiFi, then blocks on `MDNS.queryHost()`). It is *not* cheap to call on every retry loop. `BrokerAddressResolver` throttles it:
 
 ```cpp
-// application/BrokerAddressResolver.h/.cpp
+// mcs-net: application/BrokerAddressResolver.h/.cpp
 // Throttles actual resolver_.resolveHost() calls to at most once per
 // minResolveIntervalMs, returning the cached host (or the fallback,
 // if mDNS has never resolved) on every call in between.
@@ -92,7 +99,7 @@ Call `resolve()` on **every** connect attempt (not just once at boot) — that's
 Thin wrapper over `PubSubClient`, implementing a tiny local `MqttTransport` port so the rest of the app never touches `PubSubClient`/`WiFiClient` directly:
 
 ```cpp
-// ports/MqttTransport.h — what the app depends on
+// mcs-net: ports/MqttTransport.h — what the app depends on
 class MqttTransport {
 public:
     virtual ~MqttTransport() = default;
@@ -102,7 +109,7 @@ public:
 ```
 
 ```cpp
-// adapters/MqttLink.cpp — the real implementation
+// mcs-net: adapters/MqttLink.cpp — the real implementation (simplified)
 void MqttLink::connect() {
     const std::string resolvedHost = brokerAddressResolver_.resolve(kMdnsHostname, fallbackHost_);
     client_.setServer(resolvedHost.c_str(), port_);
@@ -137,7 +144,7 @@ Pick your own prefix for the new device type, keep the MAC suffix.
 
 ## 3. Wiring order in the composition root
 
-From `src/esp32node4/main.cpp` (the most recently built device, so the cleanest reference):
+From `src/esp32node4/main.cpp` (the smallest complete ESP32 root, so the cleanest reference; `src/esp32tile/main.cpp` wires the same stack):
 
 ```cpp
 WiFiLink wifiLink(systemClock, RETRY_INTERVAL_MS);
@@ -191,7 +198,7 @@ if (configValid && mqttLink.connected() && !collision) {
 This project's devices have N physical channels (buttons/LEDs), each independently mapped by the user (via serial or web commissioning) to a LocoNet turnout address. If your new device is simpler (e.g. fixed 1:1, or not channel-based at all), you can skip this indirection and talk `TopicScheme`/`PayloadCodec` directly — but if you do have a channel concept, this is the pattern:
 
 ```cpp
-// adapters/Loco2MqttTurnoutCommandAdapter.cpp — channel -> LocoNet address -> publish
+// lib/McsEsp32/src/adapters/Loco2MqttTurnoutCommandAdapter.cpp — channel -> LocoNet address -> publish
 template <int N>
 void BasicLoco2MqttTurnoutCommandAdapter<N>::send(const int address, const TurnoutPosition position) {
     if (address < 1 || address > N) return;
@@ -201,26 +208,28 @@ void BasicLoco2MqttTurnoutCommandAdapter<N>::send(const int address, const Turno
 }
 ```
 
+Feedback is handled by `mcs-net`'s `BasicLoco2MqttStateSource<N>`: given the transport and
+the same `channelTurnoutAddresses` array, it subscribes to `loconet/turnout/<address>/state`
+for each configured (non-zero) channel, queues each decoded update, and hands them out one at
+a time from `poll()` as a `Loco2MqttStateUpdate{channel, position}`. This repo wraps it in a
+thin adapter that converts to its own `TurnoutFeedback`:
+
 ```cpp
-// adapters/Loco2MqttFeedbackSource.cpp — subscribe once per configured channel at construction
+// lib/McsEsp32/src/adapters/Loco2MqttFeedbackSource.cpp — mcs-net state source -> TurnoutFeedback
 template <int N>
-BasicLoco2MqttFeedbackSource<N>::BasicLoco2MqttFeedbackSource(
-    MqttTransport& transport, const std::array<int, N>& channelTurnoutAddresses) {
-    for (int i = 0; i < N; ++i) {
-        const int turnoutAddress = channelTurnoutAddresses[i];
-        if (turnoutAddress == 0) continue;
-        const int channel = i + 1;
-        transport.subscribe(TopicScheme::stateTopicFor(turnoutAddress),
-            [this, channel](const std::string& payload) {
-                const std::optional<TurnoutPosition> position = PayloadCodec::decode(payload);
-                if (!position.has_value()) return;
-                pending_.push_back(TurnoutFeedback{channel, *position});
-            });
-    }
+bool BasicLoco2MqttFeedbackSource<N>::poll(TurnoutFeedback& outFeedback) {
+    Loco2MqttStateUpdate update{};
+    if (!stateSource_.poll(update)) return false;
+    outFeedback = TurnoutFeedback{update.channel, toTurnoutPosition(update.position)};
+    return true;
 }
 ```
 
-`poll()` just drains a queue (`std::deque`) one event at a time — feedback arrives via the MQTT callback (inside `mqttLink.poll()`'s `client_.loop()`), gets queued, and is applied to domain state on the next `loop()` tick rather than mutated directly from inside the MQTT callback.
+Updates arrive via the MQTT callback (inside `mqttLink.poll()`'s `client_.loop()`), get
+queued, and are applied to domain state on the next `loop()` tick rather than mutated
+directly from inside the MQTT callback. If your device has its own domain types, write the
+same kind of thin adapter over `BasicLoco2MqttStateSource<N>`. A new `N` also needs an
+explicit instantiation in `mcs-net` (v0.5.0 has 4, 8, 12, 16, 24 and 32).
 
 **Never publish `retained=true` on the `/set` command topic**, and never subscribe with the expectation of a retained `/state` value meaning anything at boot — commands shouldn't replay to Loco2MQTT on every reconnect.
 
@@ -233,7 +242,7 @@ Not required for basic turnout control, but worth having if two of the new devic
 - Subscribe to `panel/<nodeId>/identify`; any message (payload ignored) triggers a visual "flash this device" for 10s (`IdentifyModeTimer` + whatever LED mechanism your device has).
 
 ```cpp
-// domain/PresenceTopics.h
+// lib/McsEsp32/src/domain/PresenceTopics.h
 static std::string statusTopic(int nodeId)   { return "panel/" + std::to_string(nodeId) + "/status"; }
 static std::string macTopic(int nodeId)      { return "panel/" + std::to_string(nodeId) + "/mac"; }
 static std::string identifyTopic(int nodeId) { return "panel/" + std::to_string(nodeId) + "/identify"; }
@@ -252,7 +261,18 @@ lib_deps =
     knolleary/PubSubClient@^2.8
 ```
 
-If reusing this repo's `McsEsp32`/`McsCore` libraries directly, add them to `lib_deps` instead of reimplementing; if it's a separate codebase, port the 7 files above (`MqttTransport`, `MdnsResolver`, `MqttLink`, `EspMdnsResolver`, `BrokerAddressResolver`, `TopicScheme`, `PayloadCodec`) — they have no dependency on anything else in this project.
+Add the shared libraries to `lib_deps`, pinned by tag as this repo does:
+
+```ini
+    https://github.com/MyTurnyet/mcs-core.git#v0.1.0
+    https://github.com/MyTurnyet/mcs-net.git#v0.5.0
+```
+
+That brings in `MqttTransport`, `MdnsResolver`, `MqttLink`, `WiFiLink`, `EspMdnsResolver`,
+`BrokerAddressResolver`, `NodeIdentityGuard` and the Loco2MQTT state source, plus test fakes
+(`testing/FakeMqttTransport.h` and others). `PubSubClient` must still be listed explicitly.
+The command side (`TopicScheme`, `PayloadCodec`, the channel → address command adapter) is
+still in this repo's `lib/McsEsp32`; reuse it directly or copy those few headers.
 
 ## Minimal checklist for the new device
 

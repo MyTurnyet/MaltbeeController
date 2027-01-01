@@ -1,6 +1,6 @@
 # MaltBee Control System (MCS)
 
-An embedded railroad control system for model railroad panels. Three hardware targets exist,
+An embedded railroad control system for model railroad panels. Four hardware targets exist,
 all programming-complete, all awaiting (or partway through) physical hardware bring-up:
 
 | Target | PlatformIO env | Talks to | Turnouts |
@@ -8,6 +8,7 @@ all programming-complete, all awaiting (or partway through) physical hardware br
 | Arduino Mega 2560 panel | `megaatmega2560` | Digitrax LocoNet directly (DR5000/DR4018) | 4 stations (throw + close buttons each) + 2 route buttons |
 | ESP32 panel | `esp32dev` | [Loco2MQTT](docs/loco2mqtt-connection-guide.md) over WiFi/MQTT | 12 (3×4 button matrix, one toggle button each) |
 | ESP32 node board | `esp32node4` | Loco2MQTT over WiFi/MQTT | 4 (direct-GPIO toggle buttons) |
+| ESP32 head board + I2C tiles | `esp32tile32` | Loco2MQTT over WiFi/MQTT | up to 32 (1-4 MCP23017 tiles with Team Digital SRC8-compatible panel connectors; per-channel toggle or two-button input) |
 
 Loco2MQTT is a companion ESP32 device that bridges the layout's LocoNet bus to MQTT via its
 own on-device broker, so the ESP32 targets need no JMRI or computer in the loop.
@@ -42,8 +43,16 @@ activity LEDs and a dedicated SETUP button. No board has been built yet; the har
 the PCB-design stage — see `docs/pcb/turnout-node-4ch-pcb-design.md` (§11 for open items)
 and `docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 3.
 
+**ESP32 head board + tiles:** a head board with daisy-chained I2C I/O tiles whose
+panel-side connectors match the Team Digital SRC8 pinout, so existing SRC8 panel ribbons
+plug straight in. Each channel can be a single toggle button or a throw/close pair (set
+per channel during commissioning; unconfigured channels default to toggle), and a
+channel forgets its confirmed state if Loco2MQTT's 30-second republish isn't heard for
+75 seconds. One build (`esp32tile32`) serves 1-4 tiles. PCB layout and hardware bring-up
+are outstanding — see `docs/pcb/turnout-tile-pcb-design.md`.
+
 `CLAUDE.md` is the authoritative, currently-maintained architecture description of all
-three targets. `internal_documents/MaltBee_Control_System_Architecture_and_Roadmap.md` is
+four targets. `internal_documents/MaltBee_Control_System_Architecture_and_Roadmap.md` is
 the Mega panel's original development plan, and `docs/superpowers/specs/` and
 `docs/superpowers/plans/` hold the design history of each shipped sub-project.
 
@@ -54,7 +63,8 @@ the Mega panel's original development plan, and `docs/superpowers/specs/` and
 - ESP32-WROOM-32 dev board, e.g. an ELEGOO ESP32 development board (for the `esp32dev`
   12-channel panel environment — see `docs/ESP32_Turnout_Panel_Implementation.md` — or the
   `esp32node4` 4-channel node environment, same dev board; no hardware build exists for the
-  node board yet, so `esp32node4` is native/build-only for now)
+  node board yet, so `esp32node4` is native/build-only for now; `esp32tile32`, the head board,
+  uses the same dev board and has no hardware build yet either)
 - A Loco2MQTT device reachable on the same WiFi network, for the ESP32 panel to talk to
 - C++17 compiler (for native tests)
 
@@ -78,6 +88,9 @@ pio run -e esp32dev --target upload
 # Build firmware for the ESP32 node board (no hardware yet - build-only)
 pio run -e esp32node4
 
+# Build firmware for the ESP32 head board + tiles (no hardware yet - build-only)
+pio run -e esp32tile32
+
 # Serial monitor
 pio device monitor
 ```
@@ -94,10 +107,15 @@ This project uses **Hexagonal Architecture** (Ports & Adapters):
 - **Adapters:** Hardware implementations (ArduinoDigitalInput, MrrwaLocoNetTurnoutAdapter, MqttLink, etc.)
 - **Application Layer:** Use cases and coordination (TurnoutControl, RouteExecutionService)
 
-Code is split into three PlatformIO libraries by target: `lib/McsCore` (portable, used by all
-environments), `lib/McsLoconet` (Mega/LocoNet), and `lib/McsEsp32` (both ESP32 boards). Each
-environment's `lib_deps`/`lib_ignore` in `platformio.ini` decides what it compiles. The three
-composition roots are `src/mega/main.cpp`, `src/esp32/main.cpp` and `src/esp32node4/main.cpp`.
+Code is split into three in-repo PlatformIO libraries by target: `lib/McsCore` (portable, used
+by all environments), `lib/McsLoconet` (Mega/LocoNet), and `lib/McsEsp32` (all ESP32 boards).
+Code shared with other MaltBee projects lives in two external libraries pinned by tag in
+`platformio.ini`: [`mcs-core`](https://github.com/MyTurnyet/mcs-core) (the `Clock` port) and
+[`mcs-net`](https://github.com/MyTurnyet/mcs-net) (MQTT/WiFi/mDNS links, broker resolution,
+`nodeId` collision detection, the Loco2MQTT state listener). Each environment's
+`lib_deps`/`lib_ignore` decides what it compiles. The four composition roots are
+`src/mega/main.cpp`, `src/esp32/main.cpp`, `src/esp32node4/main.cpp` and
+`src/esp32tile/main.cpp`.
 
 The Arduino is treated as an implementation detail behind the domain layer, not the center
 of the design. Domain and application layers compile and run natively (no Arduino required)
@@ -134,3 +152,5 @@ See `internal_documents/archive/original-overview.md` for historical context.
   ghost rejection and the column self-test before relying on the PCB build.
 - **ESP32 node board:** build a board (see the PCB doc's §11 open items), then bring it up
   (Part 3).
+- **ESP32 head board + tiles:** finish the PCB layout, then bring it up against the checklist
+  in `docs/pcb/turnout-tile-pcb-design.md`.

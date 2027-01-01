@@ -11,11 +11,12 @@
 >   `LedPairStation`/`IndependentLedPairStation` for the GPIO-owning LED side.
 > - **3.1** (crowded `adapters/` folder) — solved by splitting code into three
 >   PlatformIO libraries by target (`lib/McsCore`, `lib/McsLoconet`,
->   `lib/McsEsp32`), not by subfolders.
+>   `lib/McsEsp32`), not by subfolders; shared networking code later moved out
+>   to the external `mcs-net` library (and `Clock` to `mcs-core`).
 > - **3.2** (one GPIO, two indicators) — solved by `LedPairDriver` plus two
 >   `LedPairOutput`s sharing it, as anticipated.
-> - `src/main.cpp` is now three composition roots: `src/mega/main.cpp`,
->   `src/esp32/main.cpp`, `src/esp32node4/main.cpp`.
+> - `src/main.cpp` is now four composition roots: `src/mega/main.cpp`,
+>   `src/esp32/main.cpp`, `src/esp32node4/main.cpp`, `src/esp32tile/main.cpp`.
 >
 > The text below is unchanged from the original review, including its
 > references to `src/main.cpp`, JMRI, and open questions that have since

@@ -52,7 +52,9 @@ commissioning, Loco2MQTT topics, presence/collision, identify — but uses
 direct-GPIO buttons and two GPIOs per LED pair instead of the matrix and
 shared-pin LEDs described here, plus its own status/activity LEDs. Its
 hardware is documented in `docs/pcb/turnout-node-4ch-pcb-design.md`, not in
-this doc.
+this doc. A fourth, the **head board + I2C tiles** (`[env:esp32tile32]`), uses
+the same firmware stack with SRC8-compatible tile connectors — see
+`docs/pcb/turnout-tile-pcb-design.md`.
 
 **Decision (2026-07-21):** this stays in-repo as a second PlatformIO
 environment, reusing the Arduino-independent domain layer (`Button`,
@@ -471,7 +473,7 @@ whichever comes first.
 Loco2MQTT advertises itself via mDNS as `loco2mqtt.local`. `MqttLink`
 re-resolves it on every connect attempt (the initial connect and every
 5-second reconnect retry) through `BrokerAddressResolver`/`EspMdnsResolver`
-(`lib/McsEsp32/src/`), which throttles real mDNS queries to one per 60
+(all three from the shared `mcs-net` library), which throttles real mDNS queries to one per 60
 seconds and otherwise returns the last resolved host — or the
 manually-configured broker host if mDNS has never resolved. So a Loco2MQTT
 IP change self-heals within about a minute without a panel power-cycle.

@@ -1,9 +1,11 @@
 # Hardware Bring-Up Checklist
 
-All three firmware targets (Mega 2560 / LocoNet panel, 12-turnout ESP32 /
-MQTT panel, 4-turnout ESP32 node board) are programming-complete and merged
-to `main`, verified via `pio test -e native` and the three hardware build
-environments. Nothing below requires writing or changing code — it's the
+All four firmware targets (Mega 2560 / LocoNet panel, 12-turnout ESP32 /
+MQTT panel, 4-turnout ESP32 node board, ESP32 head board + I2C tiles) are
+programming-complete and merged to `main`, verified via `pio test -e native`
+and the four hardware build environments. The head board + tiles has its own
+bring-up checklist in `docs/pcb/turnout-tile-pcb-design.md` §5 and isn't
+repeated here. Nothing below requires writing or changing code — it's the
 physical verification pass that's been deferred since each
 milestone/sub-project was built. Work through whichever panel you have
 hardware for; they are independent.
@@ -382,6 +384,8 @@ hardware differs, so Part 2's procedure applies with these changes:
   a step genuinely can't be made to work as described, that's a real bug
   or a real design gap — not something to work around by editing the
   firmware to match what actually happened. Bring it back.
-- Flash use on both ESP32 builds (`esp32dev` and `esp32node4`) is 83.8%
-  (measured 2027-01-01); the Mega build uses 26.6% RAM / 5.0% flash. Keep
-  an eye on the ESP32 number if that firmware grows further.
+- Flash use on the ESP32 builds is about 84-86% (`esp32dev` 84.4%,
+  `esp32node4` 84.1%, `esp32tile32` 86.3%, as recorded in `CLAUDE.md`'s
+  esp32tile section, measured 2026-12-16); the Mega build uses 26.6% RAM /
+  5.0% flash (measured 2027-01-01). Keep an eye on the ESP32 numbers if that
+  firmware grows further.

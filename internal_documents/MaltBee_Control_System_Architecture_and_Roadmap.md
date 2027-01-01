@@ -15,7 +15,7 @@ Arduino Mega 2560 via PlatformIO.
 
 **Current Status (2027-01-01):** Milestones 1-13 are complete on the programming side (the Mega firmware builds, and everything native-testable is tested). Physical wiring and on-hardware DR5000/DR4018 verification for Milestones 8-13 are still outstanding — see `docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 1. Milestone 14 (Production Hardening) has not been started.
 
-**How to read this document:** it is the Mega panel's *original* plan. Sections 1-9 and 11-15 describe the design as first proposed; where the code went a different way (e.g. Catch2 instead of Unity, a three-library `lib/` layout instead of §4's `include/`/`src/` tree, `src/mega/main.cpp` instead of `src/main.cpp`, no `Logger`/`Panel`/`Signal` classes yet), `CLAUDE.md` is authoritative. The project has since grown two ESP32 targets (a 12-turnout panel and a 4-turnout node board) that this plan doesn't cover — see `README.md` and `CLAUDE.md`.
+**How to read this document:** it is the Mega panel's *original* plan. Sections 1-9 and 11-15 describe the design as first proposed; where the code went a different way (e.g. Catch2 instead of Unity, a three-library `lib/` layout plus the external `mcs-core`/`mcs-net` libraries instead of §4's `include/`/`src/` tree, `src/mega/main.cpp` instead of `src/main.cpp`, no `Logger`/`Panel`/`Signal` classes yet), `CLAUDE.md` is authoritative. The project has since grown three ESP32 targets (a 12-turnout panel, a 4-turnout node board, and a head board with SRC8-compatible I2C tiles) that this plan doesn't cover — see `README.md` and `CLAUDE.md`.
 
 ---
 
