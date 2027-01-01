@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Committing
 
-Always use the `/arlo-commits` skill when committing changes in this repository — do not hand-write commit messages or `git commit` directly. Invoke it whenever the user asks for a commit, even if they don't name the skill explicitly.
+Always use the `/commit` skill when committing changes in this repository — do not hand-write commit messages or `git commit` directly. Invoke it whenever the user asks for a commit, even if they don't name the skill explicitly. Messages use the bracketed notation (`[F]`, `[B]`, `[r]`, `[c]`, ...); commits before 2027-01-01 use the older Arlo notation (`. d`, `@ F`, ...), which is no longer used.
 
 ## Project Purpose
 
