@@ -35,14 +35,21 @@ On Windows, run `pio test -e native` via a Bash/Git Bash shell, not PowerShell �
 This is a hexagonal-architecture embedded project. The critical rule: **domain and application code must compile and run under the `native` PlatformIO environment without `Arduino.h`**. Hardware-specific code is isolated behind ports (interfaces) and only implemented in adapters.
 
 ```
-Hardware Layer   → Arduino GPIO, LocoNet bus, EEPROM, Serial
-Adapters         → ArduinoDigitalInput/Output, MrrwaLocoNetAdapter, ArduinoClock, SerialLogger, EepromConfigurationRepository
-Application      → PanelController, TurnoutCommandService, RouteExecutionService, InputPollingService, LayoutStateCoordinator
-Domain           → Button, Indicator, Turnout, Route, Signal, Panel, domain events
+Hardware Layer   → Arduino GPIO, LocoNet bus, EEPROM, Serial, ESP32 WiFi/NVS/mDNS
+Adapters         → ArduinoDigitalInput/Output, ArduinoClock, TurnoutStation, MrrwaLocoNetTurnoutAdapter,
+                   EepromConfigurationRepository; (ESP32) MqttLink, WiFiLink, NvsConfigStore,
+                   Loco2MqttTurnoutCommandAdapter, CaptivePortalServer, LedPairStation, ToggleTurnoutStation
+Application      → TurnoutControl, RouteExecutionService, MegaCommissioningSession; (ESP32) ToggleTurnoutControl,
+                   CommissioningSession, MqttPresenceAnnouncer, BrokerAddressResolver
+Domain           → Button, Indicator, Turnout, TurnoutIndicator, Route, MegaConfig; (ESP32) NodeConfig,
+                   LedPairDriver, MatrixScanner, NodeIdentityGuard, IdentifyModeTimer, TopicScheme, ...
 ```
 
+(The roadmap doc's original plan also named `Panel`, `Signal`, `Logger`,
+`PanelController` and similar — none of those exist yet.)
+
 - **Domain classes** depend only on abstractions (ports), never on `digitalRead`/`digitalWrite`/LocoNet library calls directly.
-- **Ports** (e.g. `DigitalInput`, `DigitalOutput`, `Clock`, `TurnoutCommandPort`, `Logger`, `ConfigurationRepository`) are pure interfaces that the domain/application depend on.
+- **Ports** (e.g. `DigitalInput`, `DigitalOutput`, `Clock`, `TurnoutCommandPort`, `ConfigurationRepository`; ESP32-side `ConfigStore`, `MqttTransport`, `MdnsResolver`, `UartPort`) are pure interfaces that the domain/application depend on.
 - **Adapters** implement ports against real hardware (Arduino GPIO, MRRWA LocoNet, EEPROM). Test doubles (`FakeDigitalOutput`, `FakeClock`, etc.) implement the same ports for native unit tests.
 - **`main.cpp` is the composition root only** — it defines pin assignments, constructs adapters/domain objects/application services, calls `begin()` in `setup()`, and calls non-blocking `update()`/`poll()` methods in `loop()`. It must not contain business logic.
 - **No C++ standard library on the AVR target.** The `megaatmega2560` toolchain has no real libstdc++ — `std::string`, `std::map`, and `std::optional` do not compile there (confirmed; a third-party port, ArduinoSTL, was evaluated and rejected for missing `std::optional`/`map::insert_or_assign`). Domain code must avoid all STL containers/strings/optionals and use fixed-capacity alternatives instead:
@@ -207,10 +214,11 @@ before self-correcting.
 
 ### 4-channel node board: channel-count templating (sub-project #1)
 
-**This is the most recent work in the repo (2026-10-21), despite its low
-sub-project number** — it opens a new "4-turnout node board" effort whose
-numbering restarts at #1, so it is chronologically *after* everything
-numbered #2c-*, #2d-* and #9* above. Design spec:
+**Numbering note:** this opened a new "4-turnout node board" effort
+(2026-10-21) whose numbering restarts at #1, so node-board sub-projects #1–#10
+are chronologically *after* everything numbered #2c-*, #2d-* and #9* above
+(the most recent work overall is the Mega panel's Milestones 12–13,
+2026-10-25 — see the end of this file). Design spec:
 `docs/superpowers/specs/2026-10-21-esp32-node4-channel-count-design.md`;
 plan: `docs/superpowers/plans/2026-10-21-esp32-node4-channel-count.md`.
 
@@ -261,47 +269,20 @@ hazard as the panel's), `EspDeviceIdentity().mac()`, `EspUartPort`,
 `NvsConfigStore4` → `CommissioningSession4` → `SerialCommissioningAdapter4`,
 `WebFormCommissioningAdapter4` → `CaptivePortalServer4`, a
 `NvsSetupModeRequestStore`, and a `BootModeSelector::select()` boot-mode
-decision. At the time of #1 it deliberately wired **no** turnout stations, LED
-pairs, button matrix, WiFi station, MQTT, presence/collision detection, or
-identify-blink. Turnout stations and LED pairs have since been wired
-(sub-project #4 — 4 `ToggleTurnoutStation`s and 4
-`IndependentLedPairStation`s; see the "Turnout station wiring (sub-project #4)"
-section below). The button **matrix** is correctly still absent and always
-will be — the node board uses four direct-GPIO buttons, not a scanned matrix.
-WiFi station and MQTT were wired in sub-project #7 (see below); presence/collision detection was wired in sub-project #8 (see below); identify-blink was wired in sub-project #9 (see below). Serial commissioning
+decision. At the time of #1 it deliberately wired nothing else; everything
+since has landed in sub-projects #3–#10 (sections below): the composite
+BOOT/SETUP setup trigger that makes `BootMode::WirelessSetup` reachable (#3),
+turnout stations and independent-GPIO LED pairs (#2/#4), boot-mode LED
+feedback (#5), Loco2MQTT templating and WiFi/MQTT wiring (#6/#7),
+presence/collision detection (#8), identify-overlay (#9) and status/activity
+LEDs (#10). The button **matrix** is absent and always will be — the node
+board uses four direct-GPIO buttons. Serial commissioning
 (`show`/`id`/`wifi`/`broker`/`turnout <1-4> address <n>`/`save`/`reboot`) is
-fully reachable and functional on the node board today.
+fully reachable on the node board.
 
-**The gap this sub-project left open — `BootMode::WirelessSetup` being
-unreachable at runtime on the node board — is now closed (sub-project #3).**
-At the time of #1, `CaptivePortalServer4` and `WebFormCommissioningAdapter4`
-were constructed and the `BootMode::WirelessSetup` branches in `setup()`/
-`loop()` were written, but nothing in `src/esp32node4/main.cpp` ever called
-`NvsSetupModeRequestStore::requestOnNextBoot()`, so `consumeRequest()` always
-returned `false` and `select()` could only ever return `Normal` or
-`NeedsCommissioning`. Sub-project #3 wired the missing trigger: holding either
-GPIO0 (the kit's BOOT button) or GPIO16 (a dedicated SETUP button) for 3
-seconds and releasing now requests wireless setup and reboots into it, the two
-buttons OR'd together behind a new `EitherActiveDigitalInput` feeding an
-unmodified `ButtonSetupModeTrigger`. See the "Composite setup-mode trigger
-(sub-project #3)" section below for the full detail.
-
-**Done, sub-project #6 — see the "Loco2MQTT channel-count templating"
-section below.** The note below described a real gap at the time it was
-written; both classes now have the `Basic<X><N>` treatment it called for.
-
-**Forward-looking note for whichever sub-project wires MQTT onto the node
-board:** `Loco2MqttTurnoutCommandAdapter` and `Loco2MqttFeedbackSource`
-(`lib/McsEsp32/src/adapters/`) were **not** part of this templating effort and
-still hard-bind to `std::array<int, NodeConfig::kChannelCount>` (i.e.
-`std::array<int, 12>`) in both their headers and their `.cpp` files, and
-`Loco2MqttTurnoutCommandAdapter::send()`/`Loco2MqttFeedbackSource`'s
-constructor loop still range-check against `NodeConfig::kChannelCount`
-directly. `NodeConfig4::channelTurnoutAddresses` is a `std::array<int, 4>`
-and will not bind to a reference parameter expecting `std::array<int, 12>`,
-so both classes need the same `Basic<X><N>` treatment (plus
-`using Loco2Mqtt…4 = Basic…<4>;` aliases) before the node board can talk to
-Loco2MQTT. Budget for it.
+`Loco2MqttTurnoutCommandAdapter`/`Loco2MqttFeedbackSource` were not part of
+this sub-project's templating; they got the same `Basic<X><N>` treatment in
+sub-project #6 (see below).
 
 **Test coverage added:** four new N=4 suites —
 `test/test_node_config4`, `test/test_commissioning_session4`,
@@ -352,13 +333,12 @@ logic (e.g. fixing `setIdentifying(false)`'s known quirk of not
 re-stamping `lastToggleTime_`, which both drivers share unfixed since
 `LedPairDriver.cpp:52-55` and `IndependentLedPairDriver.cpp`'s mirrored
 lines are identical) **must be applied to both files**, since neither
-includes or calls the other. The natural point to revisit whether they
-should stay separate — or to extract `LedPairColor` out of
-`LedPairDriver.h` into its own header, removing the one include dependency
-the "independent" driver still has on the driver it's otherwise
-independent of — is whichever later sub-project adds the node board's
-GPIO-owning composition helper (the `IndependentLedPairStation` equivalent
-to `LedPairStation`, intentionally not built yet — see below).
+includes or calls the other. Whether they should stay separate — or whether
+to extract `LedPairColor` out of `LedPairDriver.h` into its own header,
+removing the one include dependency the "independent" driver still has on
+the driver it's otherwise independent of — is still an open question: it was
+earmarked for revisiting when `IndependentLedPairStation` was built
+(sub-project #4), but #4 left both drivers as they were.
 
 **Deferred at the time, now done (sub-project #4):** the composition-helper
 class (real `ArduinoDigitalOutput` construction for the node board's 8 LED
@@ -496,8 +476,10 @@ Two safety properties were added to it deliberately and should not be removed:
 `useInternalPullup=false`, matching the hardware spec's external 10 kΩ
 pull-up), 4 `IndependentLedPairStation`s reusing the panel's own
 `BLINK_INTERVAL_MS = 500` / `DEFAULT_LED_COLOR = LedPairColor::Red` values, a
-single shared `NullTurnoutCommandPort` across all 4 stations (mirroring how
-the panel shares one real command port across its 12), and 4 **unmodified**
+single shared command port across all 4 stations (a `NullTurnoutCommandPort`
+at the time of #4; today the real `Loco2MqttTurnoutCommandAdapter4`, wrapped
+in `ActivityTrackingTurnoutCommandPort` — sub-projects #7 and #10), each
+station's button wrapped in a `GatedDigitalInput` (sub-project #8), and 4 **unmodified**
 `ToggleTurnoutStation`s constructed `(address, name, button,
 ledStation.green(), ledStation.red(), systemClock, turnoutCommandPort)` —
 green = closed, red = thrown, the panel's convention. `setup()` calls
@@ -507,40 +489,13 @@ green = closed, red = thrown, the panel's convention. `setup()` calls
 `update()` loop in sub-project #5 (see below) so the LEDs still
 flash/tick during that mode.
 
-**Closed by sub-project #7 — see below.** This paragraph described the
-situation at the time; it no longer reflects the shipped behavior.
-**Known, accepted gap: a button press currently produces zero observable
-effect.** `ToggleTurnoutControl::update()` only calls
-`turnoutCommandPort_.send(...)` — it never mutates the `Turnout` and never
-calls `indicator_.display()`. The LED changes only via `applyFeedback()`, a
-separate method, and nothing on the node board calls it: the command port is
-`NullTurnoutCommandPort` (a no-op) and there is no feedback source, because
-`Loco2MqttTurnoutCommandAdapter`/`Loco2MqttFeedbackSource` are still
-hard-bound to 12 channels (see sub-project #1's forward-looking note). So all
-4 LED pairs sit on their post-`begin()` unconfirmed blink forever, completely
-independent of button activity. **Bring-up today can verify** that all 4
-channels' red/green GPIOs are wired to the right pins and blink at 500 ms.
-**It cannot verify anything about button response** — that capability arrives
-only with real Loco2MQTT send/receive wiring, a future sub-project. The
-design spec for this sub-project originally claimed it "proves the
-button-to-LED mechanics work on real hardware"; that claim was false and has
-been corrected in place.
-
-**Closed by sub-project #5 — see below.** This paragraph described the
-situation at the time; it no longer reflects the shipped behavior.
-**Known, accepted gap: all 4 LED pairs sit solid red for the duration of any
-`BootMode::WirelessSetup` session.** `setup()` runs every LED station's
-`begin()` *before* the boot-mode check (deliberately — moving it below risks
-leaving the LED GPIOs unconfigured and floating during setup mode, which is
-worse), which leaves each driver at its resting `Mode::Blink` state showing
-red; `loop()` then returns early on the `WirelessSetup` path before ever
-reaching `ledStation.update()`, so the red never blinks or changes. Harmless
-and deliberately not reordered. Whichever future sub-project owns boot-mode
-LED feedback (§7 item 4) should give wireless-setup mode its own visual here
-— the panel's equivalent calls `setIdentifying(true)` once via
-`bootModeIndicator.show(bootMode)` in `setup()`, then calls only
-`ledStation.update()` every tick inside its `WirelessSetup` branch of
-`loop()`, which the node board does not do yet.
+Two gaps #4 shipped with are both closed: a button press produced no
+observable effect (the command port was a no-op and there was no feedback
+source — closed by sub-project #7's real Loco2MQTT wiring), and the LEDs sat
+solid red throughout `BootMode::WirelessSetup` (closed by sub-project #5's
+boot-mode indicator). Note that `setup()` still runs every LED station's
+`begin()` *before* the boot-mode check, deliberately — moving it below would
+leave the LED GPIOs unconfigured and floating during setup mode.
 
 **Test coverage added: none.** `IndependentLedPairStation` is pure
 construction/forwarding with no logic to test (`LedPairStation`'s precedent),
@@ -1177,24 +1132,16 @@ original plan entirely, caught only during post-hoc verification.
 **Include convention:** within a library, includes stay relative
 (`../ports/X.h`). A file depending on a header from a *different* library it
 needs uses a rooted include (`"ports/X.h"`) instead — 47 such includes exist
-today (recounted by full `grep` as of sub-project #4, which added 3 via
-`IndependentLedPairStation.h`'s `adapters/ArduinoDigitalOutput.h`,
-`ports/Clock.h` and `ports/DigitalOutput.h`; the #3 recount had caught 5 of
-pre-existing drift the "35" figure missed, so **re-grep, don't increment** —
-this tally has drifted twice before; sub-project #10 added 3 more via its
-two new files, `StatusLedDriver.h`'s `ports/Clock.h` and
-`ports/DigitalOutput.h`, and `ActivityTrackingTurnoutCommandPort.h`'s
-`ports/TurnoutCommandPort.h` — **this is now the third drift; re-grep, don't
-increment**),
+today (re-grepped 2027-01-01; this tally has drifted three times before, so
+**re-grep, don't increment**),
 split between `McsEsp32` (42) and `McsLoconet` (5), all of them referencing
 `McsCore` headers: `adapters/ArduinoDigitalOutput.h`, `domain/Turnout.h`,
 `domain/Button.h`, `domain/Indicator.h`, `domain/TurnoutIndicator.h`,
 `ports/Clock.h`, `ports/DigitalInput.h`, `ports/DigitalOutput.h`,
 `ports/TurnoutCommandPort.h`. When recounting, note that a raw `grep` of
-`McsEsp32` returns 40, not 39: `EspMdnsResolver.h`'s
+`McsEsp32` returns 43, not 42: `EspMdnsResolver.h`'s
 `#include "ports/MdnsResolver.h"` is rooted but points at a header in its
-*own* library, so it doesn't meet this paragraph's definition and is excluded
-(the "36" figure already excluded it too).
+*own* library, so it doesn't meet this paragraph's definition and is excluded.
 Two files rootedly include an *adapter* header rather than a `domain/` or
 `ports/` one — `LedPairStation.h` and (as of sub-project #4)
 `IndependentLedPairStation.h`, both for
@@ -1251,6 +1198,12 @@ mode is confusing rather than a clean error.
 - ✅ LedPairDriver's identify override (activating shows a color immediately at its own fixed interval, independent of the blink interval; idempotent — a redundant activate call doesn't reset the toggle timer; deactivating restores whatever the pre-existing blink/steady state would show, not a guess)
 - ✅ MegaConfig (`validate()`: in-range unique addresses pass; below-minimum, above-maximum, duplicate, and default-constructed all-zero configs fail; the min/max bounds themselves are valid)
 - ✅ InMemoryConfigurationRepository (load before any save returns a default-constructed, invalid config; save-then-load round-trips the exact config; a second save overwrites the first)
+- ✅ ToggleTurnoutControl (a press sends the opposite of the last confirmed position; feedback updates turnout and indicator)
+- ✅ GatedDigitalInput, EitherActiveDigitalInput, ButtonSetupModeTrigger (input gating, OR-composition, and the hold-then-release setup gesture with its release-settle window)
+- ✅ BootModeSelector, MacAddress, SetupApName, SetupFormRenderer, WifiScanFormatter, WebFormCommissioningAdapter (wireless-commissioning pieces; N=4 variants covered by `*4` suites or appended cases)
+- ✅ LedPairFlashIndicator, IndependentLedPairDriver, IndependentLedPairOutput, IndependentLedPairFlashIndicator, FakeBootModeIndicator (node-board LED and boot-mode indicator parity with the panel's)
+- ✅ StatusLedDriver, ActivityTrackingTurnoutCommandPort (node-board status/activity LEDs)
+- ✅ N=4 suites: NodeConfig4, CommissioningSession4, SerialCommissioningAdapter4, WebFormCommissioningAdapter4, Loco2MqttTurnoutCommandAdapter4, Loco2MqttFeedbackSource4
 - ✅ MegaCommissioningSession (falls back to compile-time defaults with nothing saved, uses a valid saved config instead; `address`/`name` stage into the draft without touching the repository, rejecting out-of-range station numbers/addresses and malformed input; `save` persists the draft and reports a repository failure; an unrecognized command is rejected and leaves the draft unchanged)
 
 **Completed milestones:** 1-13 (foundation, ports, Button, Indicator, Turnout domain model, TurnoutIndicator, TurnoutControl, hardware integration programming, LocoNet output, LocoNet feedback, multiple turnouts, routes, persistent configuration). `pio run -e megaatmega2560` compiles successfully (RAM 26.6%, Flash 5.0% with 4 stations + routes + persistent config). Milestones 9-13 are complete on the programming side only — physical wiring and on-hardware verification (button-to-LED and LocoNet send/receive against a real DR5000/DR4018, across all 4 stations, plus the 2 route buttons, plus serial commissioning) are still outstanding — see the "Milestone 8 hardware" note below.
