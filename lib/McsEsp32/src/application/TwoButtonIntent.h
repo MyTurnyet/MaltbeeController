@@ -4,7 +4,7 @@
 #include "../ports/TurnoutIntent.h"
 
 // Two-button mode: the throw input sends Thrown, the close input sends Closed.
-// Both in one tick send Thrown first, matching McsCore's TurnoutControl.
+// Both in one tick send Thrown first.
 class TwoButtonIntent final : public TurnoutIntent
 {
 public:
