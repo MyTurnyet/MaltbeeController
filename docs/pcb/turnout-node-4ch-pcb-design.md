@@ -74,9 +74,9 @@ green and both-on (amber, e.g. for UNKNOWN/inconsistent) all possible.
 Cost: 8 LED GPIOs instead of 4. With four turnouts per board this fits easily.
 
 Firmware impact (§7): the shared-GPIO `LedPairDriver` exists only because a shared
-pin cannot go dark; it blinks instead. The Mega target already drives each colour
-from its own GPIO through the unmodified `TurnoutIndicator`/`Indicator` stack, and
-`ToggleTurnoutStation` already takes the two colours as separate `DigitalOutput&`
+pin cannot go dark; it blinks instead. The Mega target (since removed from the
+project) drove each colour from its own GPIO through the unmodified
+`TurnoutIndicator`/`Indicator` stack, and `ToggleTurnoutStation` already takes the two colours as separate `DigitalOutput&`
 ports, so the station layer does not change. The blink-when-unconfirmed behaviour
 has to move into an adapter for independent outputs.
 

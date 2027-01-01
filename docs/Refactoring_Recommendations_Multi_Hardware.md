@@ -6,17 +6,21 @@
 >
 > - **1.1** (pull-up/polarity split) — done as recommended.
 > - **2.1** (multi-station wiring) — option (b) on both platforms: the Mega
->   uses `TurnoutStation`; the ESP32 boards did *not* reuse it, and use
+>   used `TurnoutStation`; the ESP32 boards did *not* reuse it, and use
 >   `ToggleTurnoutStation` (ports only, single toggle button) plus
 >   `LedPairStation`/`IndependentLedPairStation` for the GPIO-owning LED side.
-> - **3.1** (crowded `adapters/` folder) — solved by splitting code into three
->   PlatformIO libraries by target (`lib/McsCore`, `lib/McsLoconet`,
->   `lib/McsEsp32`), not by subfolders; shared networking code later moved out
->   to the external `mcs-net` library (and `Clock` to `mcs-core`).
+> - **3.1** (crowded `adapters/` folder) — solved by splitting code into
+>   PlatformIO libraries by target (`lib/McsCore`, `lib/McsEsp32`, and a
+>   since-removed `lib/McsLoconet`), not by subfolders; shared networking code
+>   later moved out to the external `mcs-net` library (and `Clock` to
+>   `mcs-core`).
 > - **3.2** (one GPIO, two indicators) — solved by `LedPairDriver` plus two
 >   `LedPairOutput`s sharing it, as anticipated.
-> - `src/main.cpp` is now four composition roots: `src/mega/main.cpp`,
+> - `src/main.cpp` became per-target composition roots. Today there are three:
 >   `src/esp32/main.cpp`, `src/esp32node4/main.cpp`, `src/esp32tile/main.cpp`.
+> - The Mega 2560 target this review was written against was removed from the
+>   project on 2027-01-01, together with `TurnoutStation`, `TurnoutControl`
+>   and the other Mega-only classes mentioned below.
 >
 > The text below is unchanged from the original review, including its
 > references to `src/main.cpp`, JMRI, and open questions that have since

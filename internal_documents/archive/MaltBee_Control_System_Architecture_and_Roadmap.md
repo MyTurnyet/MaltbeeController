@@ -1,6 +1,13 @@
 # MaltBee Control System (MCS)
 ## Architecture, TDD, and Development Roadmap
 
+> **Archived 2027-01-01 — the Mega 2560 panel this plan describes has been removed.**
+> The Mega firmware, `lib/McsLoconet`, and the Mega-only `McsCore` classes named below
+> (routes, the EEPROM config stack, `TurnoutControl`/`TurnoutStation` and others) no longer
+> exist in the repo; they are in git history before the removal commit. This project now
+> targets ESP32 boards only — see `CLAUDE.md` and `README.md`. Kept for the design
+> rationale and history; nothing here is a current instruction.
+
 ---
 
 ## Project Merge (2026-07-13)
@@ -13,7 +20,7 @@ The merge used MaltbeeController as the base and incrementally ported domain cla
 from MaltBee-Control-System. All code now uses Catch2 for testing and targets the
 Arduino Mega 2560 via PlatformIO.
 
-**Current Status (2027-01-01):** Milestones 1-13 are complete on the programming side (the Mega firmware builds, and everything native-testable is tested). Physical wiring and on-hardware DR5000/DR4018 verification for Milestones 8-13 are still outstanding — see `docs/HARDWARE_BRINGUP_CHECKLIST.md` Part 1. Milestone 14 (Production Hardening) has not been started.
+**Status when archived (2027-01-01):** Milestones 1-13 were complete in firmware but never verified on hardware; Milestone 14 was never started. The Mega panel was then removed.
 
 **How to read this document:** it is the Mega panel's *original* plan. Sections 1-9 and 11-15 describe the design as first proposed; where the code went a different way (e.g. Catch2 instead of Unity, a three-library `lib/` layout plus the external `mcs-core`/`mcs-net` libraries instead of §4's `include/`/`src/` tree, `src/mega/main.cpp` instead of `src/main.cpp`, no `Logger`/`Panel`/`Signal` classes yet), `CLAUDE.md` is authoritative. The project has since grown three ESP32 targets (a 12-turnout panel, a 4-turnout node board, and a head board with SRC8-compatible I2C tiles) that this plan doesn't cover — see `README.md` and `CLAUDE.md`.
 

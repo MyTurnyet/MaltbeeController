@@ -1,8 +1,7 @@
 # Panel Button Wiring (ESP32 panel)
 
 Reference for wiring the 12 turnout pushbuttons to the ESP32 as a 3×4 matrix.
-Unlike the Mega panel (one GPIO per button, see git history if you need that
-version), the ESP32 panel scans a matrix to fit 12 buttons on 7 GPIOs: 3 row
+The ESP32 panel scans a matrix to fit 12 buttons on 7 GPIOs: 3 row
 outputs (driven LOW one at a time) and 4 column inputs (read for a LOW while
 each row is active). See `docs/ESP32_Turnout_Panel_Implementation.md` for the
 full hardware plan this diagram is drawn from.
@@ -93,12 +92,10 @@ since a single strip only gives two independent row-groups (A–E / F–J) and a
 - No pull-up is needed on the row pins — they're driven push-pull outputs,
   not read as inputs.
 - GPIO 34, 35, 36, 39 are **input-only** on the ESP32 and have no usable
-  internal pull-up, unlike the Mega's `INPUT_PULLUP` buttons (see the Mega
-  version of this doc in git history) — the external 10kΩ resistor is
-  required, not optional.
+  internal pull-up — the external 10kΩ resistor is required, not optional.
 - Debouncing and new-press edge detection (not repeat-while-held) are a
-  software concern, mirroring what `Button` already does on the Mega side,
-  just against a matrix-scanned input instead of a single `digitalRead`.
+  software concern (`Button`), fed by a matrix-scanned input
+  (`MatrixDigitalInput`) instead of a single `digitalRead`.
 - Pins intentionally avoided elsewhere on this board: GPIO 1/3 (USB serial),
   GPIO 6–11 (flash), GPIO 2/5/12/15 (boot-strapping) — see "Pins
   intentionally avoided" in the implementation doc. GPIO 0 is also a

@@ -1,8 +1,7 @@
 # Indicator LED Wiring (ESP32 panel)
 
 Reference for wiring the red/green turnout-position LEDs to the ESP32.
-Unlike the Mega panel (one GPIO per LED, see git history if you need that
-version), the ESP32 panel drives a red LED and a green LED from a single
+The ESP32 panel drives a red LED and a green LED from a single
 GPIO by wiring them in opposite directions, so 12 turnouts need only 12
 GPIOs for 24 LEDs. See `docs/ESP32_Turnout_Panel_Implementation.md` for the
 full hardware plan this diagram is drawn from.

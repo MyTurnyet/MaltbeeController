@@ -32,34 +32,27 @@ construction factored into standalone `TopicScheme` and `PayloadCodec` classes
 same native-testable-core-plus-thin-adapter shape as proposed, different
 names/decomposition.
 
-## Relationship to the Mega/LocoNet system
+## Relationship to the other boards
 
-This is a **separate hardware platform** from the Mega 2560 / LocoNet system
-described in `internal_documents/MaltBee_Control_System_Architecture_and_Roadmap.md`:
+This panel was originally a second platform beside an Arduino Mega 2560
+panel that talked to LocoNet directly over wire. That Mega target was
+removed from the project as obsolete on 2027-01-01, so the ESP32 boards are
+now the only targets.
 
-| | Mega 2560 panel (existing) | ESP32 panel (this doc) |
-|---|---|---|
-| MCU | Arduino Mega 2560 | ESP32-WROOM-32 (ELEGOO dev board) |
-| Turnout command transport | LocoNet (direct to DR5000) | Wi-Fi (MQTT) to Loco2MQTT |
-| Input wiring | Discrete pins per button | 3×4 matrix (7 pins for 12 buttons) |
-| LED wiring | Discrete pins per indicator LED | 1 GPIO per red/green pair (12 pins for 24 LEDs) |
-| Feedback | LocoNet feedback (Milestone 10) | Loco2MQTT-confirmed state via MQTT (this doc) — LEDs reflect Loco2MQTT's reported state, not just what was commanded |
-| Buttons per turnout | Two (throw + close) | One (toggle) |
-
-A third target, the **4-turnout ESP32 node board** (`[env:esp32node4]`,
+A second target, the **4-turnout ESP32 node board** (`[env:esp32node4]`,
 `src/esp32node4/main.cpp`), shares this panel's firmware design —
 commissioning, Loco2MQTT topics, presence/collision, identify — but uses
 direct-GPIO buttons and two GPIOs per LED pair instead of the matrix and
 shared-pin LEDs described here, plus its own status/activity LEDs. Its
 hardware is documented in `docs/pcb/turnout-node-4ch-pcb-design.md`, not in
-this doc. A fourth, the **head board + I2C tiles** (`[env:esp32tile32]`), uses
+this doc. A third, the **head board + I2C tiles** (`[env:esp32tile32]`), uses
 the same firmware stack with SRC8-compatible tile connectors — see
 `docs/pcb/turnout-tile-pcb-design.md`.
 
-**Decision (2026-07-21):** this stays in-repo as a second PlatformIO
-environment, reusing the Arduino-independent domain layer (`Button`,
-`Indicator`, `Turnout`, `TurnoutService`, ...) from `lib/McsCore` behind new
-ESP32-specific adapters. The button-matrix scanning and paired-LED-on-one-GPIO
+**Decision (2026-07-21):** this stayed in-repo as a second PlatformIO
+environment beside the Mega, reusing the Arduino-independent domain layer
+(`Button`, `Indicator`, `Turnout`, `TurnoutIndicator`) from `lib/McsCore`
+behind new ESP32-specific adapters. The button-matrix scanning and paired-LED-on-one-GPIO
 wiring need new port implementations rather than reusing
 `ArduinoDigitalInput`/`ArduinoDigitalOutput` 1:1 — see "PlatformIO environment
 setup" under Suggested milestones below.
@@ -199,8 +192,8 @@ Columns idle HIGH via their external pull-ups. Repeatedly, for each row:
 Example: Row 2 driven LOW, Column 3 reads LOW → Turnout 7 pressed.
 
 Debouncing and edge detection (new-press only, not repeat-while-held) are
-required in software — same responsibility `Button` already has on the Mega
-side, just against a matrix-scanned input instead of a single `digitalRead`.
+required in software — `Button`'s job, fed by a matrix-scanned input
+(`MatrixDigitalInput`) instead of a single `digitalRead`.
 
 ---
 
@@ -403,13 +396,9 @@ persistent, push-based connection for feedback (no polling) with a
 comparatively simple client library on the ESP32 side — that reasoning
 carried over unchanged to the Loco2MQTT design.
 
-This reuses the existing Mega/LocoNet application layer almost unchanged —
-`TurnoutCommandPort`, `TurnoutControl`, and `TurnoutFeedback`
-(`lib/McsCore/src/ports/TurnoutCommandPort.h`,
-`lib/McsCore/src/application/TurnoutControl.h`) are already transport-agnostic.
-The ESP32-specific work is adapters that plug into those same interfaces,
-mirroring the pattern already used for LocoNet on the Mega side
-(`MrrwaLocoNetTurnoutAdapter` / `LocoNetFeedbackDecoder`):
+`TurnoutCommandPort` and `TurnoutFeedback`
+(`lib/McsCore/src/ports/TurnoutCommandPort.h`) are transport-agnostic, so the
+Loco2MQTT work is adapters that plug into those interfaces:
 
 - **`Loco2MqttTurnoutCommandAdapter`** (`lib/McsEsp32/src/adapters/`)
   implements `TurnoutCommandPort::send()`. Looks up the turnout channel's
@@ -417,15 +406,15 @@ mirroring the pattern already used for LocoNet on the Mega side
   publishes the command over MQTT. Topic construction is factored into a
   pure, native-testable `TopicScheme` class (`lib/McsEsp32/src/domain/`) so
   only the actual MQTT `publish()` call is untestable off-hardware.
-- **`Loco2MqttFeedbackSource`** — a poll-shaped port matching
-  `LocoNetFeedbackSource::poll()`. The MQTT client library's subscribe
-  callback pushes incoming `{topic, payload}` messages into a small queue;
-  `poll()` drains one per call, non-blocking.
+- **`Loco2MqttFeedbackSource`** — poll-shaped: it wraps `mcs-net`'s
+  `BasicLoco2MqttStateSource<N>`, whose MQTT subscribe callbacks queue
+  incoming state messages; `poll()` drains one per call, non-blocking, as a
+  `TurnoutFeedback`.
 - **`PayloadCodec`** (`lib/McsEsp32/src/domain/`) — native-testable,
   encodes/decodes the `CLOSED`/`THROWN` payload words.
 - **12× `ToggleTurnoutStation`** (`lib/McsEsp32/src/adapters/`), one per
   turnout, each owning a `ToggleTurnoutControl` — the single-button
-  counterpart to the Mega's two-button `TurnoutControl`: a press sends the
+  toggle control: a press sends the
   *opposite* of the turnout's last confirmed position — wired to its matrix
   button, LED-pair indicator, and the shared
   `Loco2MqttTurnoutCommandAdapter`.
@@ -553,7 +542,7 @@ calling `off()` on both the thrown and closed sides (i.e. `clear()`) — see
 "Connection loss and reconnection" under Loco2MQTT Communication above for
 when that happens. `TurnoutState`/`UNKNOWN` here is purely an ESP32 LED-driver
 concept — it does not exist in and does not need to be added to the shared
-domain `TurnoutPosition` enum (`Closed`/`Thrown` only), since `TurnoutControl`
+domain `TurnoutPosition` enum (`Closed`/`Thrown` only), since `ToggleTurnoutControl`
 never calls `display()` until real feedback arrives.
 
 The blink requires non-blocking timing logic in the LED-pair driver (via the
@@ -574,7 +563,7 @@ flash on power-up. Mitigate by configuring outputs before anything else:
 5. Connect to Loco2MQTT over MQTT (resolved via mDNS, falling back to a
    manually-configured broker host); subscribe to turnout state topic(s).
 6. Wait for Loco2MQTT to publish confirmed state for each turnout (each
-   arrival calls that turnout's `TurnoutControl::applyFeedback()`, which
+   arrival calls that turnout's `ToggleTurnoutControl::applyFeedback()`, which
    stops that LED's blinking and shows the confirmed color) — turnouts not
    yet reported keep blinking.
 
@@ -648,7 +637,9 @@ not updated for later renames (`Loco2MQTT Communication (MQTT)` as of
 sub-project #9c, `TopicScheme`/`PayloadCodec` as actually shipped). See the
 current sections above for what these became.*
 
-Mirroring the TDD-first approach used for the Mega/LocoNet system:
+Mirroring the TDD-first approach used for the (since removed) Mega/LocoNet
+system. The Mega environment, `src/mega/` and `TurnoutControl` referenced
+below no longer exist:
 
 ### Milestone 0: PlatformIO environment setup
 

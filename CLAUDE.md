@@ -8,16 +8,18 @@ Always use the `/commit` skill when committing changes in this repository — do
 
 ## Project Purpose
 
-MaltBee Control System (MCS) — a reusable Arduino/PlatformIO control platform for model railroad panels, targeting a Mega 2560. It replaces Team Digital SRC8 boards: reading panel pushbuttons, driving panel LEDs, tracking turnout state, and sending/receiving turnout commands over LocoNet.
+MaltBee Control System (MCS) — a reusable Arduino/PlatformIO control platform for model railroad panels on ESP32 boards. It replaces Team Digital SRC8 boards: reading panel pushbuttons, driving panel LEDs, tracking turnout state, and sending/receiving turnout commands to the layout's LocoNet through [Loco2MQTT](docs/loco2mqtt-connection-guide.md) over WiFi/MQTT. Three boards share the firmware: a 12-turnout panel (`esp32dev`), a 4-turnout node board (`esp32node4`), and a head board with SRC8-compatible I2C tiles (`esp32tile32`).
 
-The full architecture and milestone-by-milestone roadmap live in `internal_documents/MaltBee_Control_System_Architecture_and_Roadmap.md`. Read it before starting any non-trivial feature — it defines the target directory layout, every domain/application class with its intended responsibilities and test list, and the milestone order (native test harness → I/O ports → Indicator → Button → Turnout → TurnoutIndicator → TurnoutControl → hardware integration → LocoNet send → LocoNet feedback → multiple turnouts → routes → persistent config → hardening). Follow that milestone order rather than jumping ahead (e.g. don't start LocoNet work before the domain layer and native tests are in place).
+An Arduino Mega 2560 panel that talked to LocoNet directly was part of this project until 2027-01-01, when it was removed as obsolete (see "Removed: Mega 2560 panel" near the end of this file). Its original plan is archived at `internal_documents/archive/MaltBee_Control_System_Architecture_and_Roadmap.md`; it is history, not a plan to follow.
 
 ## Commands
 
 ```bash
 pio test -e native                       # run host-native unit tests (no hardware needed)
-pio run -e megaatmega2560                # build the firmware for the Mega 2560
-pio run -e megaatmega2560 --target upload
+pio run -e esp32dev                      # build the 12-turnout panel firmware (the default env)
+pio run -e esp32node4                    # build the 4-turnout node board firmware
+pio run -e esp32tile32                   # build the head board + tiles firmware
+pio run -e esp32dev --target upload
 pio device monitor                       # serial monitor, 115200 baud
 ```
 
@@ -35,62 +37,47 @@ On Windows, run `pio test -e native` via a Bash/Git Bash shell, not PowerShell �
 This is a hexagonal-architecture embedded project. The critical rule: **domain and application code must compile and run under the `native` PlatformIO environment without `Arduino.h`**. Hardware-specific code is isolated behind ports (interfaces) and only implemented in adapters.
 
 ```
-Hardware Layer   → Arduino GPIO, LocoNet bus, EEPROM, Serial, ESP32 WiFi/NVS/mDNS, I2C (MCP23017)
-Adapters         → ArduinoDigitalInput/Output, ArduinoClock, TurnoutStation, MrrwaLocoNetTurnoutAdapter,
-                   EepromConfigurationRepository; (ESP32) NvsConfigStore, Loco2MqttTurnoutCommandAdapter,
+Hardware Layer   → ESP32 GPIO, WiFi, NVS, mDNS, I2C (MCP23017), Serial
+Adapters         → ArduinoDigitalInput/Output, ArduinoClock; NvsConfigStore, Loco2MqttTurnoutCommandAdapter,
                    CaptivePortalServer, LedPairStation, ToggleTurnoutStation, Mcp23017Bank, ExpanderTurnoutStation;
                    (mcs-net) MqttLink, WiFiLink, EspMdnsResolver
-Application      → TurnoutControl, RouteExecutionService, MegaCommissioningSession; (ESP32) ToggleTurnoutControl,
-                   CommissioningSession, MqttPresenceAnnouncer, CollisionReporter, TwoButtonIntent/ToggleIntent;
-                   (mcs-net) BrokerAddressResolver
-Domain           → Button, Indicator, Turnout, TurnoutIndicator, Route, MegaConfig; (ESP32) NodeConfig,
-                   LedPairDriver, MatrixScanner, IdentifyModeTimer, TopicScheme, ConfirmedPosition, ...;
-                   (mcs-net) NodeIdentityGuard
+Application      → ToggleTurnoutControl, CommissioningSession, MqttPresenceAnnouncer, CollisionReporter,
+                   TwoButtonIntent/ToggleIntent; (mcs-net) BrokerAddressResolver
+Domain           → Button, Indicator, Turnout, TurnoutIndicator; NodeConfig, LedPairDriver, MatrixScanner,
+                   IdentifyModeTimer, TopicScheme, ConfirmedPosition, ...; (mcs-net) NodeIdentityGuard
 ```
 
-(The roadmap doc's original plan also named `Panel`, `Signal`, `Logger`,
-`PanelController` and similar — none of those exist yet.)
-
-- **Domain classes** depend only on abstractions (ports), never on `digitalRead`/`digitalWrite`/LocoNet library calls directly.
-- **Ports** (e.g. `DigitalInput`, `DigitalOutput`, `TurnoutCommandPort`, `ConfigurationRepository`; `Clock` from `mcs-core`; ESP32-side `ConfigStore`, `UartPort`, `I2cPort`, `TurnoutIntent`; `MqttTransport`/`MdnsResolver` from `mcs-net`) are pure interfaces that the domain/application depend on.
-- **Adapters** implement ports against real hardware (Arduino GPIO, MRRWA LocoNet, EEPROM). Test doubles (`FakeDigitalOutput`, `FakeClock`, etc.) implement the same ports for native unit tests.
+- **Domain classes** depend only on abstractions (ports), never on `digitalRead`/`digitalWrite`/MQTT/WiFi library calls directly.
+- **Ports** (e.g. `DigitalInput`, `DigitalOutput`, `TurnoutCommandPort`; `Clock` from `mcs-core`; ESP32-side `ConfigStore`, `UartPort`, `I2cPort`, `TurnoutIntent`; `MqttTransport`/`MdnsResolver` from `mcs-net`) are pure interfaces that the domain/application depend on.
+- **Adapters** implement ports against real hardware (ESP32 GPIO, NVS, I2C, WiFi/MQTT). Test doubles (`FakeDigitalOutput`, `FakeClock`, etc.) implement the same ports for native unit tests.
 - **`main.cpp` is the composition root only** — it defines pin assignments, constructs adapters/domain objects/application services, calls `begin()` in `setup()`, and calls non-blocking `update()`/`poll()` methods in `loop()`. It must not contain business logic.
-- **No C++ standard library on the AVR target.** The `megaatmega2560` toolchain has no real libstdc++ — `std::string`, `std::map`, and `std::optional` do not compile there (confirmed; a third-party port, ArduinoSTL, was evaluated and rejected for missing `std::optional`/`map::insert_or_assign`). Domain code must avoid all STL containers/strings/optionals and use fixed-capacity alternatives instead:
-  - `FixedString32` (`lib/McsCore/src/domain/FixedString32.h`) replaces `std::string` — a 32-char buffer, truncates safely if constructed from a longer literal.
-  - `TurnoutCollection` and `RouteService` use fixed-size arrays (`Turnout[64]`, `Route[32]`) with linear scan instead of `std::map`, since capacity has to be bounded on an 8KB-RAM part. Adding past capacity is a no-op (existing entries and count are unaffected) — this is a behavior TurnoutCollection/RouteService never had with `std::map` and is covered by dedicated tests.
-  - `Route` uses a fixed `TurnoutCommand[64]` array instead of `std::map<int, TurnoutPosition>`, and a `TurnoutPositionLookup{bool found; TurnoutPosition position;}` struct instead of `std::optional<TurnoutPosition>`.
-  - This was caught only once `main.cpp` first included domain headers (Milestone 8) — before that, `main.cpp` was a placeholder blink sketch and never forced the AVR compiler to build the domain layer.
+- **The C++ standard library is fine here.** Every target is an ESP32 (or the native test host), so `std::string`, `std::array`, `std::optional` and friends are used freely. The old "no STL" rule existed only for the removed Mega 2560 (AVR) target. It still applies to the external `mcs-core` library, which stays AVR-safe for other MaltBee projects. `FixedString32` (a 32-char buffer `Turnout` uses for its name) is a leftover of that rule.
 
 ### Current source layout
 
-The codebase is split into three PlatformIO libraries by target, not by a
+The codebase is split into two in-repo PlatformIO libraries by target, not by a
 preprocessor guard. PlatformIO compiles every `.cpp` file in a library that's
-"used" by an environment, so which of the five environments (`native`,
-`megaatmega2560`, `esp32dev`, `esp32node4`, `esp32tile32`) compiles a given file is
+"used" by an environment, so which of the four environments (`native`,
+`esp32dev`, `esp32node4`, `esp32tile32`) compiles a given file is
 controlled entirely by
 which library it lives in — `platformio.ini`'s per-environment `lib_deps`/
 `lib_ignore` — not by `#ifdef`. The one guard idiom that remains is
-`#ifdef ARDUINO`, on the 20 files that are genuine hardware shims (6 in
-`McsCore`, 2 in `McsLoconet`, 12 in `McsEsp32`, counting `.h` and `.cpp`
-separately; recounted 2026-12-16 with `grep -rl "ifdef ARDUINO" lib/`, since
-the earlier "12" had drifted: re-grep, don't increment); every other file needs no
+`#ifdef ARDUINO`, on the 15 files that are genuine hardware shims (3 in
+`McsCore`, 12 in `McsEsp32`, counting `.h` and `.cpp` separately; recounted
+2027-01-01 with `grep -rl "ifdef ARDUINO" lib/`: re-grep, don't increment); every other file needs no
 guard at all because it's structurally impossible for the wrong environment
 to ever compile it.
 
-- `lib/McsCore/src/` — portable domain/ports/application/adapter classes usable from any of the five environments
-  - `domain/`: Button, FixedString32 (fixed 32-char buffer, replaces std::string for AVR compatibility), Indicator, Route, RouteService, Turnout, TurnoutCollection, TurnoutIndicator, TurnoutService, MegaStationConfig/MegaConfig (Milestone 13 — per-station address/name struct and the 4-station config it's collected into, plus `MegaConfig::validate()`: every address in range and no two stations sharing an address)
-  - `ports/`: DigitalInput, DigitalOutput, TurnoutCommandPort, ConfigurationRepository (`Clock` now comes from the external `mcs-core` library — see "Shared libraries" at the end of this file) (Milestone 13 — `load()`/`save(config)`, mirroring the ESP32 side's own `ConfigStore` API shape)
-  - `application/`: TurnoutControl (wires buttons, turnout, indicator, and TurnoutCommandPort together), RouteExecutionService (Milestone 12 — executes a `Route`'s turnout commands one at a time directly through `TurnoutCommandPort`, spaced over time via its own `update()` since `PulsingLocoNetTransport` can only track one pending pulse at a time; built fresh rather than reusing the ported `RouteService`, which operates against a separate, unwired `TurnoutService`/`TurnoutCollection` registry and never reaches real hardware), MegaCommissioningSession (Milestone 13 — minimal hand-parsed serial commissioning for the Mega's `address`/`name`/`save` commands against an in-memory draft; see the "Milestone 13: Persistent configuration (Mega panel)" section below)
-  - `adapters/`: ArduinoClock, ArduinoDigitalInput, ArduinoDigitalOutput (`#ifdef ARDUINO`-guarded generic GPIO adapters), NullTurnoutCommandPort (no-op fallback), TurnoutStation (`#ifdef ARDUINO`-guarded, config-driven per-turnout composition helper — owns one turnout's full Button/Indicator/Turnout/TurnoutIndicator/TurnoutControl stack), InMemoryConfigurationRepository (Milestone 13 — a real, reusable `ConfigurationRepository` backed by a plain in-memory `MegaConfig`, not merely a test double), EepromConfigurationRepository (Milestone 13 — `#ifdef ARDUINO`-guarded hardware adapter, same precedent as `TurnoutStation`/`MrrwaLocoNetSwitchDriver`; persists a 139-byte magic+version+`MegaConfig` schema to the ATmega2560's EEPROM)
-- `lib/McsLoconet/src/` — LocoNet-specific code, compiled for `native` (pure-logic pieces only) and `megaatmega2560`
-  - `ports/`: LocoNetFeedbackSource, LocoNetSwitchDriver, LocoNetTransport
-  - `adapters/`: LocoNetFeedbackDecoder, MrrwaLocoNetTurnoutAdapter (native-tested translation layers, no Arduino dependency); MrrwaLocoNetFeedbackSource, MrrwaLocoNetSwitchDriver (`#ifdef ARDUINO`-guarded send/receive hardware shims); PulsingLocoNetTransport (non-blocking solenoid pulse-timing logic)
+- `lib/McsCore/src/` — portable classes shared by every environment: the pieces of the original domain layer the ESP32 boards still use
+  - `domain/`: Button, FixedString32 (fixed 32-char buffer, `Turnout`'s name type — a leftover of the removed AVR target), Indicator, Turnout, TurnoutIndicator
+  - `ports/`: DigitalInput, DigitalOutput, TurnoutCommandPort (`Clock` comes from the external `mcs-core` library — see "Shared libraries" at the end of this file)
+  - `adapters/`: ArduinoClock, ArduinoDigitalInput, ArduinoDigitalOutput (`#ifdef ARDUINO`-guarded generic GPIO adapters)
 - `lib/McsEsp32/src/` — ESP32-specific code, compiled for `native` (pure-logic pieces only), `esp32dev`, `esp32node4` and `esp32tile32`
   - `domain/`: TileChannelMap.h (esp32tile — channel index to tile/chip/throw/close bit), Mcp23017PinMap.h (esp32tile — logical SRC8 signal to physical MCP23017 pin, plus the IODIR/GPPU masks), CommandLineParser, NodeConfig, ParsedCommand, TopicScheme (Loco2MQTT topic naming — `loconet/turnout/<address>/set` command, `.../state` feedback), PayloadCodec (turnout position ↔ MQTT payload encoding), MatrixScanner (cycles the 3 row outputs one at a time, caching each column's reading per row for the 3x4 button matrix), LedPairDriver (drives a shared-GPIO red/green LED pair: steady color, non-blocking blink between last-displayed color and its opposite, or — sub-project #2d-b — a faster, synchronized `setIdentifying(true)` override that takes priority over both while active and is idempotent so a caller can invoke it unconditionally every tick), IndependentLedPairDriver (sub-project #2 — the node board's equivalent for two independent real GPIOs instead of one shared pin; deliberately a separate class carrying its own full copy of `LedPairDriver`'s Mode/blink/identify state machine rather than sharing it, reusing only the `LedPairColor` enum via an include; `writeColor()` always drives both GPIOs together so exactly one is ever lit, reproducing `LedPairDriver`'s exact blink visual on hardware that could otherwise show off or amber; **any state-machine bugfix to one must be mirrored to the other** — see the "Independent-output turnout indicator" section below), IdentifyModeTimer (elapsed-time check, no `update()` needed: `trigger()` stamps the clock, `isActive()` compares against a fixed duration computed on demand; a second `trigger()` before expiry extends rather than stacks), BootMode (enum: Normal/NeedsCommissioning/WirelessSetup — transient boot-time state, not part of persisted `NodeConfig`), BootModeSelector (picks `BootMode` from `NodeConfig::validate()` plus a pending wireless-setup request, request always wins), MacAddress (6-byte value type, `lastFourHexDigits()`), SetupApName (builds a WiFi AP name, `"MaltBee-Setup-" + lastFourHexDigits()`, from a `MacAddress`), WebFormSubmission (plain data struct: wifi/broker/id/12 channel turnout addresses, as submitted by the wireless-commissioning web form), SetupFormRenderer (pure HTML generation/escaping for that form, served by `CaptivePortalServer`; the WiFi-password field always renders blank — never the real stored password — and a blank submission keeps the current password, the opposite blank-semantics from turnout channel addresses, which genuinely clear on a blank submission), PresenceTopics (`panel/<nodeId>/status`, `panel/<nodeId>/mac`, and — sub-project #2d-b — `panel/<nodeId>/identify` topic naming, mirrors `TopicScheme`'s pattern), FirmwareVersion (a manually-bumped `kFirmwareVersion` constant, sub-project #9a, shown on the commissioning web page so a fleet of panels can be checked for consistent firmware), WifiScanFormatter (pure dedupe/sort/format layer for the wireless-setup form's network dropdown — `dedupeAndSort()` keeps the strongest signal per SSID and drops hidden (empty-SSID) entries, `withSignalBars()` appends a 1-4-bar Unicode indicator per SSID since a native `<select>` `<option>` can't carry an icon; the actual `WiFi.scanNetworks()` call lives in `CaptivePortalServer`, which is the only Arduino-dependent piece of this feature), StatusLedDriver (sub-project #10 — generic single-GPIO LED driver with four states: Off/On/SlowBlink/FastBlink, drives the node board's network status LED)
   - `ports/`: I2cPort (esp32tile — read/write one register at a 7-bit address), BankHealth (esp32tile — `ok()` for one I/O bank; implemented by `Mcp23017Bank`), ConfigStore, UartPort, KeyValueStore, TurnoutIntent, SetupModeRequestStore (a one-shot "enter wireless setup on next boot" flag, separate from `ConfigStore` since it's boot-intent, not configuration), BootModeIndicator (`show(mode)` once when boot mode is decided, `update()` every tick — implemented by `LedPairFlashIndicator` on the panel and `IndependentLedPairFlashIndicator` on the node board). `MqttTransport` and `MdnsResolver` now come from `mcs-net`.
   - `application/`: CollisionReporter (all three ESP32 roots — writes one `UartPort` line the first time `mcs-net`'s `NodeIdentityGuard` latches a `nodeId` collision, naming both MACs; the board noun, "panel" or "node", is a constructor argument; replaced the `static bool collisionLogged` one-shot guard in each `loop()`), BankHealthMonitor (esp32tile — watches one `BankHealth` and writes one `UartPort` line per health edge, "I2C fault on tile N chip A/B" / "I2C recovered on ..."; a bank starts assumed healthy, so a tile missing at boot logs its fault on the first check), CommissioningSession (commissioning command handling, wires a `ConfigStore` port; gained a read-only `draft()` accessor in sub-project #2c-b1 so `WebFormCommissioningAdapter` can pre-fill the web form), MqttPresenceAnnouncer (wires a `MqttTransport`+`Clock` pair to `PresenceTopics`; publishes "online" status + the panel's own MAC immediately on the disconnected-to-connected edge and every 30s thereafter while connected — sub-project #9b's heartbeat redesign, not retained), ToggleTurnoutControl (the panel and node board's single-button counterpart to `McsCore`'s two-button `TurnoutControl`: a debounced press sends the *opposite* of the turnout's last confirmed position; only `applyFeedback()` changes the `Turnout` or the indicator), TwoButtonIntent/ToggleIntent/ChannelIntents and NodeConfigCodec (esp32tile input modes — see that section below). `BrokerAddressResolver` now comes from `mcs-net`.
-  - `adapters/`: Mcp23017Bank, ExpanderDigitalInput, ExpanderDigitalOutput, ExpanderTurnoutStation, TwoWireI2cPort (`#ifdef ARDUINO`) (all esp32tile — see its section below), SerialCommissioningAdapter, Loco2MqttTurnoutCommandAdapter, Loco2MqttFeedbackSource (renamed from `JmriTurnoutCommandAdapter`/`JmriFeedbackSource` in sub-project #9a, re-keyed by LocoNet turnout address instead of JMRI system name; templated for N=4 alongside N=12 in sub-project #6, `Basic<X><N>` with `...4` aliases, mirroring sub-project #1's pattern for the two other `.cpp`-based classes), WebFormCommissioningAdapter (translates a `WebFormSubmission` into `CommissioningSession` commands — deliberately bypasses `CommandLineParser` only for the `wifi` command by constructing `ParsedCommand` directly, since `CommandLineParser` has no quote-handling and `wifi`'s string values could contain spaces; sub-project #9a removed the analogous bypass for the turnout-address command, since a LocoNet address is a bare integer with no spaces concern, so it now routes through `CommandLineParser` like every other field) (native-tested translation layers, no Arduino dependency); EspUartPort, NvsConfigStore, NvsSetupModeRequestStore, PreferencesKeyValueStore (`WiFiLink`, `MqttLink` and `EspMdnsResolver` now come from `mcs-net`), EspDeviceIdentity (reads the real ESP32 MAC via `esp_efuse_mac_get_default()`), CaptivePortalServer (`#ifdef ARDUINO`-guarded hardware shims; opens a WiFi AP + `DNSServer` (all queries redirected to the AP's own IP) + `WebServer` serving `SetupFormRenderer`'s page; `begin(apName)` opens an **open** (no-passphrase) AP, wired in `src/esp32/main.cpp` — this was WPA2-protected under sub-project #2c-b2 but the passphrase was later removed (see sub-project #2c-d, `docs/superpowers/specs/2026-09-02-esp32-open-wireless-setup-ap-design.md`); `begin()` also runs one `WiFi.scanNetworks()` (safe to combine with the AP — the core's `scanNetworks()` internally enables station mode alongside it — but deliberately called last in `begin()`, after `dnsServer_.start()`/`webServer_.begin()`, since a degraded RF environment can block it for up to 10 seconds and starting DNS/HTTP first keeps a phone's captive-portal-detection probe from arriving before the server can answer it) and caches the deduped/sorted result via `WifiScanFormatter`, so every subsequent page load (including the OS's automatic captive-portal-detection probes, which `onNotFound` also routes to the form) is instant rather than re-scanning; a `/rescan` route re-runs the scan on demand; `NvsSetupModeRequestStore` persists its flag in its own NVS namespace `"mcs-boot"`, distinct from `NvsConfigStore`'s `"mcsnode"`, and its `requestOnNextBoot()`/`consumeRequest()` both return `bool` and check their own NVS calls, so a persistence failure doesn't get silently swallowed or misreported); MatrixDigitalInput (implements `DigitalInput` for one fixed matrix cell, forwarding to `MatrixScanner`'s cached reading); LedPairOutput (implements `DigitalOutput` for one logical side, green or red, of a shared LED pair, forwarding to `LedPairDriver`); IndependentLedPairOutput (sub-project #2 — mirrors `LedPairOutput` exactly, forwarding to an `IndependentLedPairDriver` instead; constructed by `IndependentLedPairStation` as of sub-project #4); IndependentLedPairStation (sub-project #4 — `#ifdef ARDUINO`-guarded, config-driven per-turnout composition helper mirroring `LedPairStation` but owning **two** real GPIOs, red and green, instead of one shared pin, plus its `IndependentLedPairDriver` and two `IndependentLedPairOutput`s; zero logic of its own, so no native test, same precedent as `LedPairStation`; copy construction/assignment are `= delete`d because the class is self-referential — see the "Turnout station wiring (sub-project #4)" section below); IndependentLedPairFlashIndicator (sub-project #5 — header-only `BootModeIndicator` adapter mirroring `LedPairFlashIndicator<N>`, templated against `IndependentLedPairDriver*` instead of `LedPairDriver*`; see the "Boot-mode LED indicator (sub-project #5)" section below); LedPairStation (`#ifdef ARDUINO`-guarded, config-driven per-turnout composition helper — owns one turnout's real LED-pair GPIO plus its `LedPairDriver`/two `LedPairOutput`s, mirroring `TurnoutStation`; `setIdentifying(bool)` one-line-forwards to the driver, sub-project #2d-b); ToggleTurnoutStation (portable, no `#ifdef ARDUINO` guard — config-driven per-turnout composition helper for the ESP32's single-button panel, owning one turnout's `Button`/`Turnout`/`TurnoutIndicator`/`ToggleTurnoutControl` stack behind ports only, mirroring `TurnoutStation`/`LedPairStation` but without any raw-GPIO construction of its own); GatedDigitalInput (implements `DigitalInput` by wrapping another and forcing `isActive()` false while `setSuppressed(true)`, otherwise forwarding — general-purpose, no knowledge of its caller); EitherActiveDigitalInput (sub-project #3 — implements `DigitalInput` by composing exactly two other `DigitalInput&`s with OR semantics, so one `ButtonSetupModeTrigger` can be driven by either of two physical buttons; deliberately two, not variadic — see the "Composite setup-mode trigger" section below); ButtonSetupModeTrigger (detects the ESP32 board's own BOOT button (GPIO0) held for a minimum duration then released, edge-triggered like `Button::wasPressed()`; wired in `src/esp32/main.cpp` against a dedicated `bootButton` input — sub-project #2c-c replaced the earlier T1+T2 `ComboSetupModeTrigger` combo with this dedicated-button gesture, which needs no new wiring since the BOOT button is already present on the board, and eliminates the staggered-two-finger-press gap the combo had; a release only confirms — and only then measures `heldFor` against `minHoldMs` — once the input has read inactive continuously for a fixed 50ms settle window, so a bounce back to active mid-release cancels the pending release and the original press time stands, rather than risking `ESP.restart()` landing mid-bounce and leaving GPIO0 sampled low at reset (which would boot into UART download mode instead of the firmware)), ActivityTrackingTurnoutCommandPort (sub-project #10 — decorates a TurnoutCommandPort, forwarding send() while triggering an injected IdentifyModeTimer, used to flash the node board's activity LED on outbound Loco2MQTT traffic)
-- `src/mega/main.cpp`, `src/esp32/main.cpp`, `src/esp32node4/main.cpp` and `src/esp32tile/main.cpp` (the SRC8-compatible head board, see the "SRC8-compatible tile and head board (esp32tile)" section below) — the four composition roots. `src/mega/main.cpp` builds a `TurnoutConfig[4]` table and 4 `TurnoutStation`s from it (range-`for` over `stations[]` in `setup()`/`loop()`, no per-turnout duplication), plus the shared real LocoNet send/receive adapter chain (`MrrwaLocoNetSwitchDriver` → `PulsingLocoNetTransport` → `MrrwaLocoNetTurnoutAdapter` for sending; `MrrwaLocoNetFeedbackSource` → `LocoNetFeedbackDecoder` → broadcast `TurnoutStation::applyFeedback()` for receiving, each station's own `TurnoutControl` self-filtering by address), 2 route buttons (GPIO 30/31) driving one shared `RouteExecutionService` (Milestone 12), and 115200-baud serial commissioning (`show`/`address`/`name`/`save`) via `MegaCommissioningSession` over `EepromConfigurationRepository`, whose saved station addresses/names override `STATION_CONFIGS` at boot (Milestone 13). `src/esp32/main.cpp` builds a `TurnoutPanelConfig[12]` table and 12 `ToggleTurnoutStation`s from it, plus a shared `MatrixScanner` (3 row/4 column GPIOs) feeding 12 `MatrixDigitalInput`s (each wrapped in a `GatedDigitalInput` before being handed to its station, so a latched `nodeId` collision can suppress all 12 buttons' normal toggle command), 12 `LedPairStation`s (one real LED-pair GPIO each), the shared Loco2MQTT command+feedback adapters (`Loco2MqttTurnoutCommandAdapter`/`Loco2MqttFeedbackSource`, re-keyed by LocoNet turnout address, over a `WiFiLink`+`MqttLink` pair) with mDNS-first broker discovery (sub-project #9a — `MqttLink` asks `BrokerAddressResolver` (backed by `EspMdnsResolver`, all from `mcs-net`) for `loco2mqtt.local` on every connect attempt, throttled to one real mDNS query per `BROKER_RESOLVE_INTERVAL_MS` = 60s, falling back to the configured `brokerHost` if mDNS has never resolved — see the "Loco2MQTT turnout bridge" section), bench-serial commissioning (`EspUartPort` → `SerialCommissioningAdapter` → `CommissioningSession` → `NvsConfigStore`), and (sub-project #2c-b2) wireless commissioning (`WebFormCommissioningAdapter` wrapping that same `CommissioningSession`, served by a `CaptivePortalServer`). Boot computes a `BootMode` via `BootModeSelector::select()` — from `NodeConfig::validate()` plus a `NvsSetupModeRequestStore::consumeRequest()` one-shot flag, read exactly once at global-init time. In `BootMode::WirelessSetup`, `setup()`/`loop()` open the captive portal (`EspDeviceIdentity::mac()` → `SetupApName::from()` builds the AP name; the AP itself is open, no passphrase, as of sub-project #2c-d) and skip the WiFi-station/MQTT/Loco2MQTT/matrix/trigger/station machinery entirely for that boot (the 12 `LedPairStation`s are the one exception — see sub-project #2c-c below) — every one of those objects still exists as an unconditionally-constructed global (no lazy/heap construction; only `begin()`/`poll()`/`update()` calls are gated, since C++ global constructors can't be skipped based on a runtime decision anyway). `BootMode::Normal` and `BootMode::NeedsCommissioning` share this same non-WirelessSetup code path, still distinguished only by the pre-existing `configValid` gate. In that path, a `ButtonSetupModeTrigger` reads the *raw* `bootButton` input (GPIO0, the ESP32 board's own BOOT button, independent of the 12-button matrix) every `loop()` tick and, on a 3-second hold-then-release, calls `NvsSetupModeRequestStore::requestOnNextBoot()` and `ESP.restart()` — but only if that call returned `true`; a persistence failure logs a message and leaves the panel running normally instead of rebooting into a mode it might immediately revert out of. Boot explicitly gates Wi-Fi/MQTT connection attempts on `NodeConfig::validate().empty()`; `loop()` reverts every station's LED to blink/unconfirmed via `clearIndicator()` whenever the config is invalid, MQTT is disconnected, **or a `nodeId` collision is latched** (sub-project #2d-a — see below). An `NvsBootstrap` global (the very first global constructed in the file) calls `nvs_flash_init()` before anything else touches NVS — ESP-IDF runs C++ global constructors before `app_main()`/`initArduino()`, so without this, `NvsConfigStore::load()` (and now `NvsSetupModeRequestStore::consumeRequest()`, declared right after it) in a later global's initializer would silently see an uninitialized NVS partition and always return factory-default/no-request state. A `const MacAddress ownMac = EspDeviceIdentity().mac();` global (sub-project #2d-a, declared right after `systemClock`) reads the chip's real MAC unconditionally at global scope — safe because the underlying eFuse read has no NVS/WiFi-driver dependency, unlike the two hazards above — and feeds both `SetupApName::from()` (in the `WirelessSetup` branch) and the two new presence/collision globals below. `NodeIdentityGuard identityGuard` and `MqttPresenceAnnouncer presenceAnnouncer` (declared right after `mqttLink`, since the announcer holds it by reference) add MQTT presence: `setup()` subscribes to `PresenceTopics::macTopic(nodeId)` with a lambda forwarding to `identityGuard.onMacObserved()`; `loop()` computes `collision` once per tick from `identityGuard.collisionDetected()`, logs it once through a `CollisionReporter` (declared right after `identityGuard`), suppresses all 12 `gatedButtons` uniformly, driven by `collision` alone (no combo-hold special-casing remains now that the setup gesture uses the independent `bootButton` rather than two of the 12 turnout buttons), and folds `!collision` into the same `clearIndicator()` gate as `configValid`/MQTT-connected. **Sub-project #2c-c** also adds LED feedback for wireless setup mode itself: `setup()` calls `bootModeIndicator.show(bootMode)` once, which calls `setIdentifying(true)` on all 12 `LedPairStation`s for `BootMode::WirelessSetup` (reusing the #2d-b identify-blink override); the `BootMode::WirelessSetup` branch of `loop()` then calls only `ledStation.update()` on all 12 stations every tick, so all 12 LED pairs flash for as long as the setup AP is open — the two states can never overlap (wireless setup mode never starts MQTT, so the MQTT-triggered identify-blink can't fire at the same time), so sharing the exact visual is unambiguous in practice. `presenceAnnouncer.update(mqttLink.connected())` runs unconditionally every tick — this is load-bearing, not just safe: it's what drives the 30-second heartbeat (sub-project #9b) that lets two simultaneously-connected colliding panels each observe the other's live MAC publish, now that `mqttClientId` (declared above, MAC-derived as of #9b, not `nodeId`-derived) no longer forces them apart. **Sub-project #2d-b** adds identify-blink: `setup()` also subscribes to `PresenceTopics::identifyTopic(nodeId)` with a lambda that ignores the payload and calls `identifyTimer.trigger()` (an `IdentifyModeTimer` global, declared after `presenceAnnouncer`); `loop()` computes `identifying` once per tick from `identifyTimer.isActive()` and calls `ledStation.setIdentifying(identifying)` on all 12 stations in a loop that runs — and must keep running — *before* the existing `ledStation.update()` loop, so a fresh activation takes visible effect the same tick it arrives; merging the two loops would silently reintroduce a one-tick activation lag with no test to catch it. Identify has no button/feedback suppression (a deliberate contrast with the collision handling above — it's a pure visual overlay) and deliberately still works during a latched collision, to locate the physical panel(s) claiming a `nodeId` (it can't tell two same-family colliding panels apart — see the "Identify-blink" section below). `src/esp32node4/main.cpp` (`[env:esp32node4]`) is the 4-channel "node board" composition root. It mirrors the panel's structure using the `*4` template aliases: `NvsBootstrap`, `EspDeviceIdentity`, bench-serial (`EspUartPort` → `SerialCommissioningAdapter4` → `CommissioningSession4` → `NvsConfigStore4`) and wireless (`WebFormCommissioningAdapter4` → `CaptivePortalServer4`) commissioning, the same `BootModeSelector::select()` boot-mode decision, a `TurnoutNodeConfig[4]` table driving 4 direct-GPIO `ArduinoDigitalInput` buttons (each wrapped in a `GatedDigitalInput`), 4 `IndependentLedPairStation`s (two real GPIOs per pair) and 4 unmodified `ToggleTurnoutStation`s, a BOOT (GPIO0) *or* SETUP (GPIO16) setup-mode trigger via `EitherActiveDigitalInput`, an `IndependentLedPairFlashIndicator<4>` boot-mode indicator, the same WiFi/MQTT/Loco2MQTT stack as the panel (`Loco2MqttTurnoutCommandAdapter4`/`Loco2MqttFeedbackSource4`, client ID `"maltbee-node4-" + mac4`), presence/collision detection (`CollisionReporter` with the noun "node"), the identify-overlay, and a network status LED (GPIO 18, `StatusLedDriver`) plus an activity LED (GPIO 17, `IdentifyModeTimer` triggered by `ActivityTrackingTurnoutCommandPort` and by received feedback). There is no button matrix. See the node-board sub-project #1–#10 sections below for the detail behind each piece. `src/esp32tile/main.cpp` is described in its own section below.
+  - `adapters/`: Mcp23017Bank, ExpanderDigitalInput, ExpanderDigitalOutput, ExpanderTurnoutStation, TwoWireI2cPort (`#ifdef ARDUINO`) (all esp32tile — see its section below), SerialCommissioningAdapter, Loco2MqttTurnoutCommandAdapter, Loco2MqttFeedbackSource (renamed from `JmriTurnoutCommandAdapter`/`JmriFeedbackSource` in sub-project #9a, re-keyed by LocoNet turnout address instead of JMRI system name; templated for N=4 alongside N=12 in sub-project #6, `Basic<X><N>` with `...4` aliases, mirroring sub-project #1's pattern for the two other `.cpp`-based classes), WebFormCommissioningAdapter (translates a `WebFormSubmission` into `CommissioningSession` commands — deliberately bypasses `CommandLineParser` only for the `wifi` command by constructing `ParsedCommand` directly, since `CommandLineParser` has no quote-handling and `wifi`'s string values could contain spaces; sub-project #9a removed the analogous bypass for the turnout-address command, since a LocoNet address is a bare integer with no spaces concern, so it now routes through `CommandLineParser` like every other field) (native-tested translation layers, no Arduino dependency); EspUartPort, NvsConfigStore, NvsSetupModeRequestStore, PreferencesKeyValueStore (`WiFiLink`, `MqttLink` and `EspMdnsResolver` now come from `mcs-net`), EspDeviceIdentity (reads the real ESP32 MAC via `esp_efuse_mac_get_default()`), CaptivePortalServer (`#ifdef ARDUINO`-guarded hardware shims; opens a WiFi AP + `DNSServer` (all queries redirected to the AP's own IP) + `WebServer` serving `SetupFormRenderer`'s page; `begin(apName)` opens an **open** (no-passphrase) AP, wired in `src/esp32/main.cpp` — this was WPA2-protected under sub-project #2c-b2 but the passphrase was later removed (see sub-project #2c-d, `docs/superpowers/specs/2026-09-02-esp32-open-wireless-setup-ap-design.md`); `begin()` also runs one `WiFi.scanNetworks()` (safe to combine with the AP — the core's `scanNetworks()` internally enables station mode alongside it — but deliberately called last in `begin()`, after `dnsServer_.start()`/`webServer_.begin()`, since a degraded RF environment can block it for up to 10 seconds and starting DNS/HTTP first keeps a phone's captive-portal-detection probe from arriving before the server can answer it) and caches the deduped/sorted result via `WifiScanFormatter`, so every subsequent page load (including the OS's automatic captive-portal-detection probes, which `onNotFound` also routes to the form) is instant rather than re-scanning; a `/rescan` route re-runs the scan on demand; `NvsSetupModeRequestStore` persists its flag in its own NVS namespace `"mcs-boot"`, distinct from `NvsConfigStore`'s `"mcsnode"`, and its `requestOnNextBoot()`/`consumeRequest()` both return `bool` and check their own NVS calls, so a persistence failure doesn't get silently swallowed or misreported); MatrixDigitalInput (implements `DigitalInput` for one fixed matrix cell, forwarding to `MatrixScanner`'s cached reading); LedPairOutput (implements `DigitalOutput` for one logical side, green or red, of a shared LED pair, forwarding to `LedPairDriver`); IndependentLedPairOutput (sub-project #2 — mirrors `LedPairOutput` exactly, forwarding to an `IndependentLedPairDriver` instead; constructed by `IndependentLedPairStation` as of sub-project #4); IndependentLedPairStation (sub-project #4 — `#ifdef ARDUINO`-guarded, config-driven per-turnout composition helper mirroring `LedPairStation` but owning **two** real GPIOs, red and green, instead of one shared pin, plus its `IndependentLedPairDriver` and two `IndependentLedPairOutput`s; zero logic of its own, so no native test, same precedent as `LedPairStation`; copy construction/assignment are `= delete`d because the class is self-referential — see the "Turnout station wiring (sub-project #4)" section below); IndependentLedPairFlashIndicator (sub-project #5 — header-only `BootModeIndicator` adapter mirroring `LedPairFlashIndicator<N>`, templated against `IndependentLedPairDriver*` instead of `LedPairDriver*`; see the "Boot-mode LED indicator (sub-project #5)" section below); LedPairStation (`#ifdef ARDUINO`-guarded, config-driven per-turnout composition helper — owns one turnout's real LED-pair GPIO plus its `LedPairDriver`/two `LedPairOutput`s; `setIdentifying(bool)` one-line-forwards to the driver, sub-project #2d-b); ToggleTurnoutStation (portable, no `#ifdef ARDUINO` guard — config-driven per-turnout composition helper for the ESP32's single-button panel, owning one turnout's `Button`/`Turnout`/`TurnoutIndicator`/`ToggleTurnoutControl` stack behind ports only, without any raw-GPIO construction of its own); GatedDigitalInput (implements `DigitalInput` by wrapping another and forcing `isActive()` false while `setSuppressed(true)`, otherwise forwarding — general-purpose, no knowledge of its caller); EitherActiveDigitalInput (sub-project #3 — implements `DigitalInput` by composing exactly two other `DigitalInput&`s with OR semantics, so one `ButtonSetupModeTrigger` can be driven by either of two physical buttons; deliberately two, not variadic — see the "Composite setup-mode trigger" section below); ButtonSetupModeTrigger (detects the ESP32 board's own BOOT button (GPIO0) held for a minimum duration then released, edge-triggered like `Button::wasPressed()`; wired in `src/esp32/main.cpp` against a dedicated `bootButton` input — sub-project #2c-c replaced the earlier T1+T2 `ComboSetupModeTrigger` combo with this dedicated-button gesture, which needs no new wiring since the BOOT button is already present on the board, and eliminates the staggered-two-finger-press gap the combo had; a release only confirms — and only then measures `heldFor` against `minHoldMs` — once the input has read inactive continuously for a fixed 50ms settle window, so a bounce back to active mid-release cancels the pending release and the original press time stands, rather than risking `ESP.restart()` landing mid-bounce and leaving GPIO0 sampled low at reset (which would boot into UART download mode instead of the firmware)), ActivityTrackingTurnoutCommandPort (sub-project #10 — decorates a TurnoutCommandPort, forwarding send() while triggering an injected IdentifyModeTimer, used to flash the node board's activity LED on outbound Loco2MQTT traffic)
+- `src/esp32/main.cpp`, `src/esp32node4/main.cpp` and `src/esp32tile/main.cpp` (the SRC8-compatible head board, see the "SRC8-compatible tile and head board (esp32tile)" section below) — the three composition roots. `src/esp32/main.cpp` builds a `TurnoutPanelConfig[12]` table and 12 `ToggleTurnoutStation`s from it, plus a shared `MatrixScanner` (3 row/4 column GPIOs) feeding 12 `MatrixDigitalInput`s (each wrapped in a `GatedDigitalInput` before being handed to its station, so a latched `nodeId` collision can suppress all 12 buttons' normal toggle command), 12 `LedPairStation`s (one real LED-pair GPIO each), the shared Loco2MQTT command+feedback adapters (`Loco2MqttTurnoutCommandAdapter`/`Loco2MqttFeedbackSource`, re-keyed by LocoNet turnout address, over a `WiFiLink`+`MqttLink` pair) with mDNS-first broker discovery (sub-project #9a — `MqttLink` asks `BrokerAddressResolver` (backed by `EspMdnsResolver`, all from `mcs-net`) for `loco2mqtt.local` on every connect attempt, throttled to one real mDNS query per `BROKER_RESOLVE_INTERVAL_MS` = 60s, falling back to the configured `brokerHost` if mDNS has never resolved — see the "Loco2MQTT turnout bridge" section), bench-serial commissioning (`EspUartPort` → `SerialCommissioningAdapter` → `CommissioningSession` → `NvsConfigStore`), and (sub-project #2c-b2) wireless commissioning (`WebFormCommissioningAdapter` wrapping that same `CommissioningSession`, served by a `CaptivePortalServer`). Boot computes a `BootMode` via `BootModeSelector::select()` — from `NodeConfig::validate()` plus a `NvsSetupModeRequestStore::consumeRequest()` one-shot flag, read exactly once at global-init time. In `BootMode::WirelessSetup`, `setup()`/`loop()` open the captive portal (`EspDeviceIdentity::mac()` → `SetupApName::from()` builds the AP name; the AP itself is open, no passphrase, as of sub-project #2c-d) and skip the WiFi-station/MQTT/Loco2MQTT/matrix/trigger/station machinery entirely for that boot (the 12 `LedPairStation`s are the one exception — see sub-project #2c-c below) — every one of those objects still exists as an unconditionally-constructed global (no lazy/heap construction; only `begin()`/`poll()`/`update()` calls are gated, since C++ global constructors can't be skipped based on a runtime decision anyway). `BootMode::Normal` and `BootMode::NeedsCommissioning` share this same non-WirelessSetup code path, still distinguished only by the pre-existing `configValid` gate. In that path, a `ButtonSetupModeTrigger` reads the *raw* `bootButton` input (GPIO0, the ESP32 board's own BOOT button, independent of the 12-button matrix) every `loop()` tick and, on a 3-second hold-then-release, calls `NvsSetupModeRequestStore::requestOnNextBoot()` and `ESP.restart()` — but only if that call returned `true`; a persistence failure logs a message and leaves the panel running normally instead of rebooting into a mode it might immediately revert out of. Boot explicitly gates Wi-Fi/MQTT connection attempts on `NodeConfig::validate().empty()`; `loop()` reverts every station's LED to blink/unconfirmed via `clearIndicator()` whenever the config is invalid, MQTT is disconnected, **or a `nodeId` collision is latched** (sub-project #2d-a — see below). An `NvsBootstrap` global (the very first global constructed in the file) calls `nvs_flash_init()` before anything else touches NVS — ESP-IDF runs C++ global constructors before `app_main()`/`initArduino()`, so without this, `NvsConfigStore::load()` (and now `NvsSetupModeRequestStore::consumeRequest()`, declared right after it) in a later global's initializer would silently see an uninitialized NVS partition and always return factory-default/no-request state. A `const MacAddress ownMac = EspDeviceIdentity().mac();` global (sub-project #2d-a, declared right after `systemClock`) reads the chip's real MAC unconditionally at global scope — safe because the underlying eFuse read has no NVS/WiFi-driver dependency, unlike the two hazards above — and feeds both `SetupApName::from()` (in the `WirelessSetup` branch) and the two new presence/collision globals below. `NodeIdentityGuard identityGuard` and `MqttPresenceAnnouncer presenceAnnouncer` (declared right after `mqttLink`, since the announcer holds it by reference) add MQTT presence: `setup()` subscribes to `PresenceTopics::macTopic(nodeId)` with a lambda forwarding to `identityGuard.onMacObserved()`; `loop()` computes `collision` once per tick from `identityGuard.collisionDetected()`, logs it once through a `CollisionReporter` (declared right after `identityGuard`), suppresses all 12 `gatedButtons` uniformly, driven by `collision` alone (no combo-hold special-casing remains now that the setup gesture uses the independent `bootButton` rather than two of the 12 turnout buttons), and folds `!collision` into the same `clearIndicator()` gate as `configValid`/MQTT-connected. **Sub-project #2c-c** also adds LED feedback for wireless setup mode itself: `setup()` calls `bootModeIndicator.show(bootMode)` once, which calls `setIdentifying(true)` on all 12 `LedPairStation`s for `BootMode::WirelessSetup` (reusing the #2d-b identify-blink override); the `BootMode::WirelessSetup` branch of `loop()` then calls only `ledStation.update()` on all 12 stations every tick, so all 12 LED pairs flash for as long as the setup AP is open — the two states can never overlap (wireless setup mode never starts MQTT, so the MQTT-triggered identify-blink can't fire at the same time), so sharing the exact visual is unambiguous in practice. `presenceAnnouncer.update(mqttLink.connected())` runs unconditionally every tick — this is load-bearing, not just safe: it's what drives the 30-second heartbeat (sub-project #9b) that lets two simultaneously-connected colliding panels each observe the other's live MAC publish, now that `mqttClientId` (declared above, MAC-derived as of #9b, not `nodeId`-derived) no longer forces them apart. **Sub-project #2d-b** adds identify-blink: `setup()` also subscribes to `PresenceTopics::identifyTopic(nodeId)` with a lambda that ignores the payload and calls `identifyTimer.trigger()` (an `IdentifyModeTimer` global, declared after `presenceAnnouncer`); `loop()` computes `identifying` once per tick from `identifyTimer.isActive()` and calls `ledStation.setIdentifying(identifying)` on all 12 stations in a loop that runs — and must keep running — *before* the existing `ledStation.update()` loop, so a fresh activation takes visible effect the same tick it arrives; merging the two loops would silently reintroduce a one-tick activation lag with no test to catch it. Identify has no button/feedback suppression (a deliberate contrast with the collision handling above — it's a pure visual overlay) and deliberately still works during a latched collision, to locate the physical panel(s) claiming a `nodeId` (it can't tell two same-family colliding panels apart — see the "Identify-blink" section below). `src/esp32node4/main.cpp` (`[env:esp32node4]`) is the 4-channel "node board" composition root. It mirrors the panel's structure using the `*4` template aliases: `NvsBootstrap`, `EspDeviceIdentity`, bench-serial (`EspUartPort` → `SerialCommissioningAdapter4` → `CommissioningSession4` → `NvsConfigStore4`) and wireless (`WebFormCommissioningAdapter4` → `CaptivePortalServer4`) commissioning, the same `BootModeSelector::select()` boot-mode decision, a `TurnoutNodeConfig[4]` table driving 4 direct-GPIO `ArduinoDigitalInput` buttons (each wrapped in a `GatedDigitalInput`), 4 `IndependentLedPairStation`s (two real GPIOs per pair) and 4 unmodified `ToggleTurnoutStation`s, a BOOT (GPIO0) *or* SETUP (GPIO16) setup-mode trigger via `EitherActiveDigitalInput`, an `IndependentLedPairFlashIndicator<4>` boot-mode indicator, the same WiFi/MQTT/Loco2MQTT stack as the panel (`Loco2MqttTurnoutCommandAdapter4`/`Loco2MqttFeedbackSource4`, client ID `"maltbee-node4-" + mac4`), presence/collision detection (`CollisionReporter` with the noun "node"), the identify-overlay, and a network status LED (GPIO 18, `StatusLedDriver`) plus an activity LED (GPIO 17, `IdentifyModeTimer` triggered by `ActivityTrackingTurnoutCommandPort` and by received feedback). There is no button matrix. See the node-board sub-project #1–#10 sections below for the detail behind each piece. `src/esp32tile/main.cpp` is described in its own section below.
 - `test/test_<name>/test_main.cpp` — Catch2 test binaries (71 test suites)
 - `test/support/` — hand-written test doubles (FakeBankHealth, FakeBootModeIndicator, FakeConfigStore, FakeConfigStore4, FakeConfigurationRepository, FakeDigitalInput, FakeDigitalOutput, FakeI2cPort, FakeKeyValueStore, FakeLocoNetSwitchDriver, FakeLocoNetTransport, FakeSetupModeRequestStore, FakeTurnoutCommandPort, FakeUartPort); `FakeClock`, `FakeMqttTransport` and `FakeMdnsResolver` come from `mcs-net` as `testing/Fake*.h`
 - `jmri/panel_mqtt_turnout_bridge.py` — **removed in sub-project #9c.** This was the JMRI-side Jython startup script that bridged MQTT to JMRI `Turnout` objects for the ESP32 panel's original JMRI-over-MQTT integration (`track/turnout/<jmriSystemName>` topics, no shadow "MT" turnouts or Logix). Orphaned by sub-project #9a's migration to Loco2MQTT (nothing in `lib/`/`src/`/`test/` referenced it any more) and deleted here. See `jmri/panel_mqtt_turnout_bridge.py` in this file's git history (last present at commit `2d893e4^`) if you need to see what it did.
@@ -220,8 +207,7 @@ before self-correcting.
 **Numbering note:** this opened a new "4-turnout node board" effort
 (2026-10-21) whose numbering restarts at #1, so node-board sub-projects #1–#10
 are chronologically *after* everything numbered #2c-*, #2d-* and #9* above
-(later still came the Mega panel's Milestones 12–13, 2026-10-25, and the
-esp32tile work, 2026-12-15 onward). Design spec:
+(later still came the esp32tile work, 2026-12-15 onward). Design spec:
 `docs/superpowers/specs/2026-10-21-esp32-node4-channel-count-design.md`;
 plan: `docs/superpowers/plans/2026-10-21-esp32-node4-channel-count.md`.
 
@@ -264,7 +250,7 @@ to store):
   `template <int N> static BootMode select(const BasicNodeConfig<N>&, bool)`.
 
 A new `[env:esp32node4]` PlatformIO environment (same `espressif32`/
-`esp32dev` board/`-std=gnu++17`/`lib_ignore = McsLoconet` settings as
+`esp32dev` board/`-std=gnu++17` settings as
 `[env:esp32dev]`, differing only in `build_src_filter = -<*> +<esp32node4/*>`)
 builds a new composition root, `src/esp32node4/main.cpp`. That root wires the
 `*4` aliases only: `NvsBootstrap` (first global, same NVS-before-global-init
@@ -374,7 +360,7 @@ One new class in `lib/McsEsp32/src/adapters/EitherActiveDigitalInput.h`/`.cpp`:
 it implements `DigitalInput` over exactly two composed `DigitalInput&`s, with
 `isActive()` returning their OR. **Exactly two, deliberately not variadic or
 array-backed** — the one need it exists for is precisely two buttons, and a
-fixed pair needs no capacity bound, no count, and no AVR-hostile container.
+fixed pair needs no capacity bound and no count.
 It reads both references live on every `isActive()` call rather than latching
 anything at construction, which matters because it is polled every `loop()`
 tick. It is general-purpose and knows nothing about buttons or setup mode,
@@ -701,7 +687,7 @@ indication) — identical to the panel's existing behavior, not a new
 defect.
 
 **Test coverage added: none.** `main.cpp` is a composition root verified
-by build only (`pio run -e esp32node4`/`esp32dev`/`megaatmega2560`), same
+by build only (`pio run -e esp32node4`/`esp32dev`), same
 precedent as every prior `main.cpp`-only change in this project. Suite
 count stays at 54.
 
@@ -772,7 +758,7 @@ wireless-setup gesture both stay live during a lockout — recovery never
 needs broker access, same as the panel.
 
 **Test coverage added: none.** `main.cpp` is a composition root verified
-by build only (`pio run -e esp32node4`/`esp32dev`/`megaatmega2560`), same
+by build only (`pio run -e esp32node4`/`esp32dev`), same
 precedent as every prior `main.cpp`-only change in this project. Suite
 count stays at 54.
 
@@ -854,7 +840,7 @@ family — the same kind of cross-family interaction #8 already documented
 for collision detection, restated here for the identify topic.
 
 **Test coverage added: none.** `main.cpp` is a composition root verified
-by build only (`pio run -e esp32node4`/`esp32dev`/`megaatmega2560`), same
+by build only (`pio run -e esp32node4`/`esp32dev`), same
 precedent as every prior `main.cpp`-only change in this project. Suite
 count stays at 54.
 
@@ -974,7 +960,7 @@ New code, all in `lib/McsEsp32/src/` and fully native-tested except the I2C shim
 - `ports/I2cPort.h` (read/write one register at a 7-bit address; `false` on NACK) with `adapters/TwoWireI2cPort` (`#ifdef ARDUINO`-guarded hardware shim, no native test) and `test/support/FakeI2cPort.h`.
 - `adapters/Mcp23017Bank` — one MCP23017: 8 active-low inputs with pull-ups and 8 outputs. Its public bit numbers are logical signals 0-7 in SRC8 order; `domain/Mcp23017PinMap.h` (header-only, `constexpr`) maps them to physical pins: inputs GPA0-6 + **GPB0** (4c close button), outputs **GPA7** (1t thrown LED) + GPB1-7, and derives IODIRA `0x7F`/IODIRB `0x01`/GPPUA `0x7F`/GPPUB `0x01`. Each refresh (at most every 5 ms) reads GPIOA and GPIOB (GPIOB masked to bit 0 for inputs, since it also returns output levels), writes OLATA/OLATB each only when that latch is dirty, and exposes `ok()`; on recovery from a NACK it rewrites all four config registers and both latches. Every successful refresh also reads back IODIRA and IODIRB (must be `0x7F` and `0x01`; power-on reset is `0xFF` for both); either mismatch means the chip reset silently (brown-out, still ACKing) and is treated as a fault, so the next run re-initializes it.
 - `adapters/ExpanderDigitalInput`/`ExpanderDigitalOutput` — forward to one bit of a bank's cache.
-- `adapters/ExpanderTurnoutStation` — one channel's station: two `Button`s (throw/close inputs), `IndependentLedPairDriver`/`IndependentLedPairOutput` (unconfirmed blink and identify overlay come free), the channel's `ConfirmedPosition`, and an injected `TurnoutIntent` that turns presses into commands. It no longer uses McsCore `TurnoutControl`/`Turnout` (2026-12-16); `TurnoutControl`, `ToggleTurnoutControl` and `ToggleTurnoutStation` are unchanged and still used by the Mega, panel and node4 roots. Constructor: `(address, throwInput, closeInput, closedLed, thrownLed, clock, intent, ExpanderStationSettings{blinkIntervalMs, defaultColor, staleAfterMs})` (the old `name` argument is gone). `applyFeedback()` sets the confirmed position; `clearIndicator()` forgets it, and so does `update()` once no state message has arrived for `staleAfterMs`. See "Per-channel input mode" below.
+- `adapters/ExpanderTurnoutStation` — one channel's station: two `Button`s (throw/close inputs), `IndependentLedPairDriver`/`IndependentLedPairOutput` (unconfirmed blink and identify overlay come free), the channel's `ConfirmedPosition`, and an injected `TurnoutIntent` that turns presses into commands. It no longer uses McsCore's `Turnout` (2026-12-16); `ToggleTurnoutControl` and `ToggleTurnoutStation` are unchanged and still used by the panel and node4 roots. Constructor: `(address, throwInput, closeInput, closedLed, thrownLed, clock, intent, ExpanderStationSettings{blinkIntervalMs, defaultColor, staleAfterMs})` (the old `name` argument is gone). `applyFeedback()` sets the confirmed position; `clearIndicator()` forgets it, and so does `update()` once no state message has arrived for `staleAfterMs`. See "Per-channel input mode" below.
 - `domain/TileChannelMap.h` — channel index to tile/chip/throw bit/close bit (`tileChannelSlot`, `tileChipAddress`, `tileBankIndex`). Chip A = `0x20 + 2n`, chip B = `0x21 + 2n`, tile `n` in 0-3.
 
 `src/esp32tile/main.cpp` is the composition root, built by one environment,
@@ -993,13 +979,13 @@ references into both).
 
 - **Channel count 32:** `mcs-net` is pinned at `v0.5.0`, which instantiates `BasicLoco2MqttStateSource<16>`, `<24>` and `<32>`. `BasicNvsConfigStore` and `BasicCaptivePortalServer` (`#ifdef ARDUINO`, checked only by the ESP32 builds) are instantiated at `<32>` for the tile build, beside `<12>` and `<4>`. `BasicLoco2MqttFeedbackSource` and `BasicLoco2MqttTurnoutCommandAdapter` are still instantiated at `<8>`, `<16>`, `<24>` and `<32>` because `test_loco2mqtt_expander_counts` exercises each of those counts. **A different channel count needs a `template class` line in each of those four `.cpp` files, and a matching `mcs-net` instantiation.**
 - **Absent tiles report as faults:** the build polls all 8 chip addresses (tiles 0-3, chips A and B). A head board with fewer tiles logs one "I2C fault on tile N chip A/B" line per absent chip at boot, and those chips are retried every 5 ms. Their buttons read inactive and their LEDs stay on the unconfirmed blink. A missing tile looks the same as a disconnected one until a commissioned "tiles fitted" setting exists.
-- **Build sizes (measured 2026-12-16 after the toggle-mode/staleness merge `a601f3f`, `mcs-net` v0.5.0, framework-arduinoespressif32 3.20017; `esp32node4` last measured before that merge):**
+- **Build sizes (measured 2027-01-01 after the Mega removal, `espressif32@6.13.0`, `mcs-net` v0.5.0):**
 
   | Environment | Tiles / channels | Flash | RAM |
   |---|---|---|---|
-  | `esp32tile32` | 4 / 32 | 86.3% (1,131,169 B) | 16.9% (55,320 B) |
-  | `esp32node4` | (node board) | 84.1% (1,101,865 B) | 16.9% (55,216 B) |
-  | `esp32dev` | (12-channel panel) | 84.4% (1,106,837 B) | 17.4% (57,104 B) |
+  | `esp32tile32` | 4 / 32 | 86.3% (1,131,033 B) | 16.9% (55,328 B) |
+  | `esp32node4` | (node board) | 84.4% (1,105,769 B) | 16.9% (55,312 B) |
+  | `esp32dev` | (12-channel panel) | 84.4% (1,106,705 B) | 17.4% (57,112 B) |
 
   Flash is of the 1,310,720 B app partition, RAM of 327,680 B. Before the 8/16/24-channel builds were dropped, `esp32tile8` measured 85.9% Flash (1,125,401 B) and 16.7% RAM (54,792 B): each extra tile cost under 200 B of Flash and about 70 B of RAM. The ~85% Flash is the shared WiFi/MQTT/web-server stack, not the tile count. Toggle mode plus the state timeout cost `esp32tile32` +5,620 B Flash / +328 B RAM (from 1,125,549 / 54,992 B) and `esp32dev` +4,164 B / +152 B (from 1,102,673 / 56,952 B; the panel only picks up the shared config, serial and form changes).
 - **GPA7/GPB7 resolved (2026-12-15), firmware done.** Both pins are output-only on the MCP23017 (datasheet DS20001952 rev D, June 2022, and later; the part number did not change). Decided with Paige: keep the MCP23017 and swap one input with one output per chip — the 4c close-button input moves to GPB0 and the 1t thrown-LED output to GPA7. Full table in `docs/pcb/turnout-tile-pcb-design.md` §3.2; the firmware side lives entirely in `Mcp23017Bank`/`Mcp23017PinMap` (see the bullet above). `TileChannelMap`, the expander I/O adapters and `ExpanderTurnoutStation` did not change.
@@ -1138,13 +1124,11 @@ original plan entirely, caught only during post-hoc verification.
 uses a rooted include (`"ports/X.h"`) instead. Re-grepped 2027-01-01 (this
 tally has drifted several times, so **re-grep, don't increment**):
 
-- 45 into `McsCore` — 41 from `McsEsp32`, 4 from `McsLoconet` —
-  covering `adapters/ArduinoDigitalOutput.h`, `domain/Turnout.h`,
-  `domain/Button.h`, `domain/Indicator.h`, `domain/TurnoutIndicator.h`,
-  `ports/DigitalInput.h`, `ports/DigitalOutput.h`,
-  `ports/TurnoutCommandPort.h`.
-- 17 into `mcs-core`'s `ports/Clock.h` — 12 from `McsEsp32`, 1 from
-  `McsLoconet`, 4 from `McsCore`.
+- 41 into `McsCore`, all from `McsEsp32` — covering
+  `adapters/ArduinoDigitalOutput.h`, `domain/Turnout.h`, `domain/Button.h`,
+  `domain/Indicator.h`, `domain/TurnoutIndicator.h`, `ports/DigitalInput.h`,
+  `ports/DigitalOutput.h`, `ports/TurnoutCommandPort.h`.
+- 14 into `mcs-core`'s `ports/Clock.h` — 12 from `McsEsp32`, 2 from `McsCore`.
 - 5 into `mcs-net`, all from `McsEsp32` — `ports/MqttTransport.h` (3),
   `domain/NodeIdentityGuard.h`, `adapters/Loco2MqttStateSource.h`.
 
@@ -1154,8 +1138,8 @@ Two `McsCore` files also rootedly include their *own* library's
 *adapter* header (`adapters/ArduinoDigitalOutput.h`) — still safe under the
 basename-uniqueness rule below.
 
-**Trap to watch for:** basenames must stay globally unique across all five
-libraries (the three in `lib/` plus `mcs-core` and `mcs-net`). They have
+**Trap to watch for:** basenames must stay globally unique across all four
+libraries (the two in `lib/` plus `mcs-core` and `mcs-net`). They have
 parallel `domain/`/`ports/`/`adapters/` subtrees, and `native`'s build has
 every library root on the include path simultaneously (see `lib_deps` in
 `platformio.ini`'s `[env:native]`) — a
@@ -1167,19 +1151,9 @@ mode is confusing rather than a clean error.
 **Test coverage (all Catch2, all passing):**
 - ✅ Button (debouncing, edge detection)
 - ✅ Indicator (on/off control)
-- ✅ FixedString32 (construction, truncation, equality, default/empty state, `c_str()` exposing the stored value as a null-terminated C string — added for Milestone 13's EEPROM/serial commissioning needs)
+- ✅ FixedString32 (construction, truncation, equality, default/empty state, `c_str()`)
 - ✅ Turnout (position, address, locking, disable)
-- ✅ TurnoutCollection (registry, lookup, capacity limit)
-- ✅ TurnoutService (coordination)
 - ✅ TurnoutIndicator (display/clear reflecting thrown/closed position)
-- ✅ TurnoutControl (button-edge commands, feedback applying to turnout/indicator)
-- ✅ NullTurnoutCommandPort (no-op send is safely callable)
-- ✅ Route (command sequences, capacity limit)
-- ✅ RouteService (execution, capacity limit)
-- ✅ RouteExecutionService (executes a route's commands one at a time directly through TurnoutCommandPort, spaced over time to avoid truncating LocoNet pulses; isRunning() reflects progress; starting a new route always replaces an in-progress one)
-- ✅ MrrwaLocoNetTurnoutAdapter (command → LocoNet packet translation)
-- ✅ PulsingLocoNetTransport (non-blocking solenoid pulse timing)
-- ✅ LocoNetFeedbackDecoder (switch-outputs report → TurnoutFeedback translation)
 - ✅ CommandLineParser (command-line tokenizing/parsing)
 - ✅ CommissioningSession (commissioning command handling)
 - ✅ NodeConfig (node configuration construction/validation)
@@ -1201,182 +1175,39 @@ mode is confusing rather than a clean error.
 - ✅ MqttPresenceAnnouncer (publishes online status + own mac on the connect edge and every 30s heartbeat thereafter while connected, not retained; no republish before the interval elapses; a heartbeat publish rearms the interval rather than firing every subsequent tick; re-arms after a disconnect/reconnect cycle)
 - ✅ IdentifyModeTimer (inactive before any trigger; active immediately after; expires after the fixed duration; a second trigger before expiry extends the window rather than stacking a separate one)
 - ✅ LedPairDriver's identify override (activating shows a color immediately at its own fixed interval, independent of the blink interval; idempotent — a redundant activate call doesn't reset the toggle timer; deactivating restores whatever the pre-existing blink/steady state would show, not a guess)
-- ✅ MegaConfig (`validate()`: in-range unique addresses pass; below-minimum, above-maximum, duplicate, and default-constructed all-zero configs fail; the min/max bounds themselves are valid)
-- ✅ InMemoryConfigurationRepository (load before any save returns a default-constructed, invalid config; save-then-load round-trips the exact config; a second save overwrites the first)
 - ✅ ToggleTurnoutControl (a press sends the opposite of the last confirmed position; feedback updates turnout and indicator)
 - ✅ GatedDigitalInput, EitherActiveDigitalInput, ButtonSetupModeTrigger (input gating, OR-composition, and the hold-then-release setup gesture with its release-settle window)
 - ✅ BootModeSelector, MacAddress, SetupApName, SetupFormRenderer, WifiScanFormatter, WebFormCommissioningAdapter (wireless-commissioning pieces; N=4 variants covered by `*4` suites or appended cases)
 - ✅ LedPairFlashIndicator, IndependentLedPairDriver, IndependentLedPairOutput, IndependentLedPairFlashIndicator, FakeBootModeIndicator (node-board LED and boot-mode indicator parity with the panel's)
 - ✅ StatusLedDriver, ActivityTrackingTurnoutCommandPort (node-board status/activity LEDs)
 - ✅ N=4 suites: NodeConfig4, CommissioningSession4, SerialCommissioningAdapter4, WebFormCommissioningAdapter4, Loco2MqttTurnoutCommandAdapter4, Loco2MqttFeedbackSource4
-- ✅ MegaCommissioningSession (falls back to compile-time defaults with nothing saved, uses a valid saved config instead; `address`/`name` stage into the draft without touching the repository, rejecting out-of-range station numbers/addresses and malformed input; `save` persists the draft and reports a repository failure; an unrecognized command is rejected and leaves the draft unchanged)
 
-**Completed milestones:** 1-13 (foundation, ports, Button, Indicator, Turnout domain model, TurnoutIndicator, TurnoutControl, hardware integration programming, LocoNet output, LocoNet feedback, multiple turnouts, routes, persistent configuration). `pio run -e megaatmega2560` compiles successfully (RAM 26.6%, Flash 5.0% with 4 stations + routes + persistent config). Milestones 9-13 are complete on the programming side only — physical wiring and on-hardware verification (button-to-LED and LocoNet send/receive against a real DR5000/DR4018, across all 4 stations, plus the 2 route buttons, plus serial commissioning) are still outstanding — see the "Milestone 8 hardware" note below.
+### Removed: Mega 2560 panel (2027-01-01)
 
-**Next milestones:** none — this was the last item on the Mega panel's original roadmap. Milestone 14 (Production Hardening) exists as a roadmap section but was never part of this project's active milestone sequence tracked here; pick it up as its own future effort if wanted.
+The project originally centred on an Arduino Mega 2560 panel that drove 4
+two-button turnout stations and 2 route buttons and talked to LocoNet
+directly (MRRWA LocoNet library, DR5000/DR4018), with serial commissioning
+saved to EEPROM. Its roadmap reached Milestone 13 in firmware but was never
+verified on hardware. It was removed as obsolete, together with everything
+only it used:
 
-### Milestone 8 hardware (not yet done)
+- `src/mega/`, `[env:megaatmega2560]`, and the MRRWA LocoNet dependency.
+- The whole `lib/McsLoconet` library (MRRWA adapters, pulse timing, the
+  switch-report decoder).
+- From `McsCore`: `TurnoutControl`, `TurnoutStation`, `Route`,
+  `RouteExecutionService`, `MegaConfig`/`MegaStationConfig`,
+  `ConfigurationRepository` with its in-memory and EEPROM implementations,
+  `MegaCommissioningSession`, and the never-wired `RouteService`,
+  `TurnoutService`, `TurnoutCollection` and `NullTurnoutCommandPort`.
+- Their 13 test suites and test doubles. `test_loco2mqtt_turnout_wiring`
+  used `TurnoutControl` and was repointed at `ToggleTurnoutControl`, which is
+  what the ESP32 panel actually wires to the Loco2MQTT adapters.
 
-The programming portion of Milestone 8 is complete and builds cleanly for the Mega 2560, but the hands-on portion still needs a physically connected board: `src/mega/main.cpp` now defines 4 stations (`STATION_CONFIGS[0..3]`) — pins 22/23/8/9 (throw/close/thrown-LED/closed-LED) for station 1, 24/25/10/11 for station 2, 26/27/12/13 for station 3, 28/29/14/15 for station 4. Wire at least one (ideally all 4, since Milestone 11's completion criteria calls for verifying 4), flash with `pio run -e megaatmega2560 --target upload`, and verify.
+Everything is in git history before the removal commit if a wired-LocoNet
+or AVR board is ever wanted again. The original plan is archived at
+`internal_documents/archive/MaltBee_Control_System_Architecture_and_Roadmap.md`.
 
-`src/mega/main.cpp` now wires the real LocoNet send and receive adapters (Milestones 9-10), not `NullTurnoutCommandPort`, so a button press does reach `LocoNet.requestSwitch()` and `TurnoutControl::applyFeedback()` is driven by real incoming `OPC_SW_REP` messages — but none of that has been exercised against real LocoNet hardware yet. "Verify behavior on hardware" for Milestone 8 realistically still means confirming button reads and LED drive work in isolation; full button-to-LED-via-LocoNet verification is Milestones 9-11's remaining hardware work, not Milestone 8's.
-
-### Milestone 12: Routes (Mega panel)
-
-Closes the roadmap's Milestone 12 on the programming side: the Mega panel
-can now trigger a sequence of turnout commands from a single button press,
-rather than only ever commanding one turnout at a time.
-
-`RouteExecutionService` (`lib/McsCore/src/application/RouteExecutionService.h/.cpp`)
-is a new application class, built fresh for this milestone rather than
-reusing the ported `RouteService`/`TurnoutService`/`TurnoutCollection` trio
-(from Milestone 5 — see that milestone's own status note and the roadmap
-doc's Milestone 12 section): those classes are a different design that
-operates against their own turnout registry and never reach
-`TurnoutCommandPort`, so they don't satisfy this milestone's "execute a
-route through the turnout command port" intent. `RouteExecutionService` is
-the class this section originally specified. It takes a `Route` and the
-shared `TurnoutCommandPort&`/`Clock&`; `start()` begins sending that route's
-commands, and non-blocking `update()` sends the next command once
-`ROUTE_COMMAND_SPACING_MS` (300ms) has elapsed since the last one —
-required, not optional, because `PulsingLocoNetTransport` can only track one
-pending solenoid pulse at a time, so firing a route's commands back-to-back
-would truncate every earlier pulse's duration. Calling `start()` again
-before a route finishes discards whatever commands hadn't been sent yet and
-begins the new route immediately — there is no queueing of multiple
-in-flight routes. `Route`/`RouteService`/`TurnoutService`/`TurnoutCollection`
-are left exactly as they were — unused, not removed, not modified.
-
-`src/mega/main.cpp` wires 2 dedicated route buttons (GPIO 30/31, same
-active-low/internal-pullup convention as the existing station buttons) and
-2 placeholder `Route` objects (built via `addTurnout()` calls — data, not
-hard-coded conditionals), both driving a single shared
-`RouteExecutionService` over the shared `TurnoutCommandPort` — one
-instance, not one per route: `route1Button.wasPressed()` calls
-`routeExecutionService.start(route1)`, `route2Button.wasPressed()` calls
-`routeExecutionService.start(route2)` on that same instance, and `loop()`
-calls `update()` on it once every tick alongside the existing 4 stations'.
-This single-instance wiring is what makes the "starting a new route while
-one is in progress replaces it" interrupt behavior described above work at
-all — pressing one route button while the other's route is still sending
-interrupts it, exactly like calling `start()` again on the same service.
-The 2 routes' turnout addresses are placeholders, not yet matched to a real
-layout — see `src/mega/main.cpp` for their exact values.
-
-**Net effect:** pressing either route button now sends its route's full,
-correctly-ordered, properly-spaced sequence of turnout commands through the
-real LocoNet send path (once Milestone 8's hardware pass is done) — the
-same path an individual station's own button already uses. Firmware still
-builds cleanly for the Mega 2560 (RAM 18.1%, Flash 3.1% with 4 stations +
-routes).
-
-**Test coverage added:** `test/test_route_execution_service` (8 cases —
-covering start/update sequencing, command spacing, and the
-start-replaces-in-progress behavior) — 56 → 57 suites.
-
-**Non-goals, deferred:** route status indication (a roadmap task for this
-milestone, not one of its two completion criteria — left for a future
-increment); failure reporting if a command in a route can't be sent; real
-route data for an actual layout (today's 2 routes are placeholders); and
-persistent configuration for route definitions themselves — **update:**
-Milestone 13 (below) shipped persistent configuration for station
-addresses/names only; route definitions were never in its scope and stay
-compile-time-only, so this remains an open non-goal with no milestone
-left to pick it up (Milestone 13 was the last one on the Mega panel's
-roadmap).
-
-### Milestone 13: Persistent configuration (Mega panel)
-
-Closes the roadmap's Milestone 13, and with it the last item on the Mega
-panel's original roadmap: turnout addresses and names can now be changed
-over a serial connection and survive a power cycle, instead of being
-fixed at compile time.
-
-`ConfigurationRepository` (`lib/McsCore/src/ports/ConfigurationRepository.h`)
-is a new port with `load()`/`save(config)`, deliberately shaped like the
-ESP32 side's own `ConfigStore` (a config value in, a config value out)
-rather than the roadmap doc's own original bool-returning sketch (§5.7) —
-chosen for consistency with the only other persistence port in this
-project rather than inventing a second shape. Two implementations exist:
-`InMemoryConfigurationRepository` (a real, reusable implementation backed
-by a plain in-memory `MegaConfig`, not merely a test double — it's what
-every native test and `MegaCommissioningSession`'s default-fallback path
-use) and `EepromConfigurationRepository` (`#ifdef ARDUINO`-guarded, same
-precedent as `TurnoutStation`/`MrrwaLocoNetSwitchDriver`, so it has no
-native test). The EEPROM schema is 139 bytes against the ATmega2560's
-4096-byte EEPROM: a 2-byte magic (`0xBEEF`) plus a 1-byte schema version
-plus the raw `MegaConfig` struct. `load()` treats a magic or version
-mismatch as "no valid config" and returns a default-constructed
-(all-zero, invalid) `MegaConfig` rather than whatever garbage bytes are
-sitting in EEPROM — `MegaCommissioningSession`'s constructor is what
-turns that into the compile-time `STATION_CONFIGS` defaults, via the same
-`MegaConfig::validate()` check (in-range, non-duplicate addresses) it
-uses for every other staged edit.
-
-`MegaCommissioningSession` (`lib/McsCore/src/application/`) handles 3
-commands — `address <station 1-4> <address>`, `name <station 1-4>
-<name>`, `save` — against an in-memory draft seeded from
-`repository.load()` at construction (falling back to the caller-supplied
-defaults if that load fails `validate()`). Every `address`/`name` edit
-only touches the draft; `repository.save(draft)` is called once, on the
-`save` command alone — deliberately, to avoid EEPROM wear from writing on
-every keystroke (the ATmega2560's EEPROM is rated for ~100k write
-cycles per cell, not unlimited). This is a smaller, hand-`sscanf`-parsed
-command set than the ESP32 side's `CommandLineParser`/`ParsedCommand`/
-`CommissioningSession` layering — deliberately: 3 fixed commands don't
-need a generic tokenizing pipeline.
-
-**Correction made during plan-writing, not the original design doc, worth
-noting the way this project notes discovered spec imprecisions in
-place:** the `show` command (dumping all 4 stations' current
-address/name) lives directly in `src/mega/main.cpp`'s serial-line
-handling, not inside `MegaCommissioningSession` alongside `address`/
-`name`/`save`. `MegaCommissioningSession::handleLine()` always returns a
-single `FixedString32` — a 32-char buffer — but a 4-station dump needs
-several lines' worth of text, which doesn't fit in one. Rather than
-changing every command's return type to accommodate the one command that
-doesn't fit, `show` reads `commissioningSession.draft()` (a const
-accessor) directly and prints each station with `Serial.print()`/
-`Serial.println()`, bypassing `handleLine()` entirely. `main.cpp` also
-calls `Serial.begin(115200)` in `setup()` — the Mega firmware's first-ever
-use of `Serial`; previously it had no serial output or input of any kind.
-
-**Net effect:** a technician can now connect at 115200 baud, type `show`
-to see the 4 stations' current configuration, change an address or name,
-`save` it, and power-cycle the board — the new values persist and are
-what `src/mega/main.cpp` builds its `TurnoutStation`s from at the next
-boot (`buildEffectiveStationConfig()` reads
-`commissioningSession.draft().stations[i]` rather than
-`STATION_CONFIGS[i]` directly for address/name, keeping pin assignments
-compile-time-only). Firmware still builds cleanly for the Mega 2560 (RAM
-26.6%, Flash 5.0% with 4 stations + routes + persistent config).
-
-**Test coverage added:** `test/test_mega_config` (6 cases — `validate()`'s
-in-range/duplicate/bounds/default-invalid behavior),
-`test/test_in_memory_configuration_repository` (3 cases — default-invalid
-before any save, save-then-load round-trip, a second save overwriting the
-first), `test/test_mega_commissioning_session` (11 cases — default
-fallback, a valid saved config overriding the defaults, `address`/`name`
-staging and their rejection paths, `save` success and repository-failure
-reporting, and an unrecognized/malformed command leaving the draft
-unchanged), plus one new case in the existing `test_fixed_string32` suite
-(`c_str()`, needed by both the EEPROM schema and the serial `show`
-command) — 57 → 60 suites.
-
-**Non-goals, deferred:** persisting pin assignments (deliberately
-excluded — see the roadmap doc's completion-criteria note); persisting
-route definitions (the 2 placeholder routes in `src/mega/main.cpp` stay
-compile-time); a CRC/checksum over the stored config (the magic+version
-pair is the only integrity check — a bit-flip inside a structurally valid
-`MegaConfig` would not be caught); a generic command-parsing pipeline
-(deliberately smaller than the ESP32 side's, per the design note above);
-a `Logger` class (responses go straight to `Serial.println()`, same
-precedent as everywhere else in `src/mega/main.cpp`); and a `reset`-to-
-defaults serial command (recovering from a bad saved config today means
-re-entering `address`/`name` values by hand, or power-cycling before a
-bad `save`).
-
-## Engineering Principles (from the roadmap)
+## Engineering Principles
 
 - **TDD**: write a failing native test first, implement the minimum to pass, refactor only while green.
 - **Dependency inversion**: domain depends on ports, adapters depend on domain-owned interfaces — never the reverse.
@@ -1388,7 +1219,7 @@ bad `save`).
 
 Code shared with other MaltBee projects lives in two public PlatformIO libraries, pinned by tag in `platformio.ini`:
 
-- [`mcs-core`](https://github.com/MyTurnyet/mcs-core) — AVR-safe code (currently the `Clock` port).
-- [`mcs-net`](https://github.com/MyTurnyet/mcs-net) — `MqttTransport`/`MdnsResolver` ports, `BrokerAddressResolver`, the `MqttLink`/`WiFiLink`/`EspMdnsResolver` adapters, `NodeIdentityGuard` (the `nodeId` collision latch, used by all three ESP32 composition roots), the Loco2MQTT `/state` listener (`BasicLoco2MqttStateSource<N>`, wrapped here by the `Loco2MqttFeedbackSource` adapter that produces `TurnoutFeedback`), and the test fakes `FakeClock`, `FakeMqttTransport`, `FakeMdnsResolver` (include them as `testing/Fake*.h`). Their tests live in the `mcs-net` repo. ESP32 environments must still list `knolleary/PubSubClient` themselves; the Mega environment does not use `mcs-net`.
+- [`mcs-core`](https://github.com/MyTurnyet/mcs-core) — AVR-safe code shared with other MaltBee projects (currently the `Clock` port).
+- [`mcs-net`](https://github.com/MyTurnyet/mcs-net) — `MqttTransport`/`MdnsResolver` ports, `BrokerAddressResolver`, the `MqttLink`/`WiFiLink`/`EspMdnsResolver` adapters, `NodeIdentityGuard` (the `nodeId` collision latch, used by all three ESP32 composition roots), the Loco2MQTT `/state` listener (`BasicLoco2MqttStateSource<N>`, wrapped here by the `Loco2MqttFeedbackSource` adapter that produces `TurnoutFeedback`), and the test fakes `FakeClock`, `FakeMqttTransport`, `FakeMdnsResolver` (include them as `testing/Fake*.h`). Their tests live in the `mcs-net` repo. ESP32 environments must still list `knolleary/PubSubClient` themselves.
 
 Do not re-add these files under `lib/`. Change them in the library repo, tag a new version, then bump the tag here.
