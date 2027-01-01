@@ -3,7 +3,7 @@
 
 #include "adapters/Loco2MqttFeedbackSource.h"
 #include "adapters/Loco2MqttTurnoutCommandAdapter.h"
-#include "application/TurnoutControl.h"
+#include "application/ToggleTurnoutControl.h"
 #include "domain/Button.h"
 #include "domain/Indicator.h"
 #include "domain/NodeConfig.h"
@@ -44,11 +44,9 @@ TEST_CASE("a button press publishes a command on the set topic that is not picke
     Loco2MqttTurnoutCommandAdapter commandAdapter(transport, addresses);
     Loco2MqttFeedbackSource feedbackSource(transport, addresses);
 
-    FakeDigitalInput throwInput;
-    FakeDigitalInput closeInput;
+    FakeDigitalInput buttonInput;
     FakeClock clock;
-    Button throwButton(throwInput, clock, DEBOUNCE_MS);
-    Button closeButton(closeInput, clock, DEBOUNCE_MS);
+    Button button(buttonInput, clock, DEBOUNCE_MS);
 
     FakeDigitalOutput thrownOutput;
     FakeDigitalOutput closedOutput;
@@ -57,9 +55,10 @@ TEST_CASE("a button press publishes a command on the set topic that is not picke
     TurnoutIndicator turnoutIndicator(thrownIndicator, closedIndicator);
 
     Turnout turnout(CHANNEL, "T1", TurnoutPosition::Closed, false, false);
-    TurnoutControl control(throwButton, closeButton, turnout, turnoutIndicator, commandAdapter);
+    ToggleTurnoutControl control(button, turnout, turnoutIndicator, commandAdapter);
 
-    pressButton(throwButton, throwInput, clock);
+    // Confirmed Closed, so a toggle press commands Thrown.
+    pressButton(button, buttonInput, clock);
     control.update();
 
     REQUIRE(transport.published.size() == 1);
@@ -85,11 +84,9 @@ TEST_CASE("Loco2MQTT's real state-topic confirmation updates the turnout and ind
     const auto addresses = addressesWithChannel(CHANNEL, TURNOUT_ADDRESS);
     Loco2MqttFeedbackSource feedbackSource(transport, addresses);
 
-    FakeDigitalInput throwInput;
-    FakeDigitalInput closeInput;
+    FakeDigitalInput buttonInput;
     FakeClock clock;
-    Button throwButton(throwInput, clock, DEBOUNCE_MS);
-    Button closeButton(closeInput, clock, DEBOUNCE_MS);
+    Button button(buttonInput, clock, DEBOUNCE_MS);
 
     FakeDigitalOutput thrownOutput;
     FakeDigitalOutput closedOutput;
@@ -99,7 +96,7 @@ TEST_CASE("Loco2MQTT's real state-topic confirmation updates the turnout and ind
 
     Turnout turnout(CHANNEL, "T1", TurnoutPosition::Closed, false, false);
     FakeTurnoutCommandPort commandPort;
-    TurnoutControl control(throwButton, closeButton, turnout, turnoutIndicator, commandPort);
+    ToggleTurnoutControl control(button, turnout, turnoutIndicator, commandPort);
 
     transport.deliver("loconet/turnout/5/state", "THROWN");
 
@@ -122,11 +119,9 @@ TEST_CASE("a repeated identical state re-publish (Loco2MQTT's 30s heartbeat) is 
     const auto addresses = addressesWithChannel(CHANNEL, TURNOUT_ADDRESS);
     Loco2MqttFeedbackSource feedbackSource(transport, addresses);
 
-    FakeDigitalInput throwInput;
-    FakeDigitalInput closeInput;
+    FakeDigitalInput buttonInput;
     FakeClock clock;
-    Button throwButton(throwInput, clock, DEBOUNCE_MS);
-    Button closeButton(closeInput, clock, DEBOUNCE_MS);
+    Button button(buttonInput, clock, DEBOUNCE_MS);
 
     FakeDigitalOutput thrownOutput;
     FakeDigitalOutput closedOutput;
@@ -136,7 +131,7 @@ TEST_CASE("a repeated identical state re-publish (Loco2MQTT's 30s heartbeat) is 
 
     Turnout turnout(CHANNEL, "T1", TurnoutPosition::Closed, false, false);
     FakeTurnoutCommandPort commandPort;
-    TurnoutControl control(throwButton, closeButton, turnout, turnoutIndicator, commandPort);
+    ToggleTurnoutControl control(button, turnout, turnoutIndicator, commandPort);
 
     transport.deliver("loconet/turnout/5/state", "THROWN");
     TurnoutFeedback first{};
